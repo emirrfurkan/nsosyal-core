@@ -27,3 +27,12 @@ Her karar: bağlam → seçenekler → karar → sonuç.
 **Karar:** `/users` listesinde `limit/offset`; `limit` varsayılan 20, en fazla 100.
 
 **Sonuç:** Büyük offset'lerde Postgres atlanan satırları yine de tarar. Faz 3'teki takipçi listeleri ve Faz 6'daki feed için cursor pagination kullanılacak.
+
+## 005 — JWT Access + Veritabanında Hash'li Refresh Token Rotation (Faz 2)
+
+**Bağlam:** API'nin stateless ölçeklenebilir olması, aynı zamanda oturum iptali ve çalıntı token koruması sağlaması gerekiyor.
+
+**Karar:** Kısa ömürlü (15 dk) HS256 JWT access token (`sub`, `role`, `jti`, `exp`) + uzun ömürlü (varsayılan 14 gün) 32-byte `crypto/rand` refresh token. Veritabanında refresh token'ın kendisi değil SHA-256 hash'i tutulur. Her `/auth/refresh` çağrısında eski token tek transaction'da iptal edilip yenisi üretilir (rotation). İptal edilmiş bir refresh token tekrar sunulursa (reuse detection), kullanıcının tüm oturumları iptal edilir.
+
+**Neden:** Kısa ömürlü JWT her istekte DB sorgusunu engellerken, hash'li refresh token + rotation çalıntı token'ın sessizce kullanılmasını engeller. Faz 5'te `jti` kara listesi Redis'e eklendiğinde logout anlık olarak access token'ı da geçersiz kılacak.
+

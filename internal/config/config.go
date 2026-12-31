@@ -3,7 +3,19 @@ package config
 import (
 	"errors"
 	"os"
+	"strconv"
 	"time"
+)
+
+const (
+	minJWTSecretLen     = 32
+	defaultAccessTTL    = 15 * time.Minute
+	defaultRefreshTTL   = 14 * 24 * time.Hour // 14 days
+	minRefreshTTL       = 24 * time.Hour
+	maxRefreshTTL       = 30 * 24 * time.Hour
+	defaultBcryptCost   = 12
+	minConfigBcryptCost = 10
+	maxConfigBcryptCost = 14
 )
 
 // Config holds runtime configuration read from environment variables.
@@ -11,6 +23,10 @@ type Config struct {
 	Port            string
 	DatabaseURL     string
 	ShutdownTimeout time.Duration
+	JWTSecret       string
+	AccessTokenTTL  time.Duration
+	RefreshTokenTTL time.Duration
+	BcryptCost      int
 }
 
 // Load reads configuration from the environment and applies defaults.
@@ -19,16 +35,49 @@ func Load() (*Config, error) {
 		Port:            getEnv("PORT", "8080"),
 		DatabaseURL:     os.Getenv("DATABASE_URL"),
 		ShutdownTimeout: 10 * time.Second,
+		JWTSecret:       os.Getenv("JWT_SECRET"),
+		AccessTokenTTL:  defaultAccessTTL,
+		RefreshTokenTTL: defaultRefreshTTL,
+		BcryptCost:      defaultBcryptCost,
 	}
+
 	if v := os.Getenv("SHUTDOWN_TIMEOUT"); v != "" {
 		d, err := time.ParseDuration(v)
-		if err != nil {
-			return nil, errors.New("SHUTDOWN_TIMEOUT must be a duration like 10s")
+		if err != nil || d <= 0 {
+			return nil, errors.New("SHUTDOWN_TIMEOUT must be a positive duration like 10s")
 		}
 		cfg.ShutdownTimeout = d
 	}
+
+	if v := os.Getenv("ACCESS_TOKEN_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return nil, errors.New("ACCESS_TOKEN_TTL must be a positive duration like 15m")
+		}
+		cfg.AccessTokenTTL = d
+	}
+
+	if v := os.Getenv("REFRESH_TOKEN_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < minRefreshTTL || d > maxRefreshTTL {
+			return nil, errors.New("REFRESH_TOKEN_TTL must be a duration between 24h and 720h")
+		}
+		cfg.RefreshTokenTTL = d
+	}
+
+	if v := os.Getenv("BCRYPT_COST"); v != "" {
+		c, err := strconv.Atoi(v)
+		if err != nil || c < minConfigBcryptCost || c > maxConfigBcryptCost {
+			return nil, errors.New("BCRYPT_COST must be an integer between 10 and 14")
+		}
+		cfg.BcryptCost = c
+	}
+
 	if cfg.DatabaseURL == "" {
 		return nil, errors.New("DATABASE_URL is required")
+	}
+	if len(cfg.JWTSecret) < minJWTSecretLen {
+		return nil, errors.New("JWT_SECRET is required and must be at least 32 characters")
 	}
 	return cfg, nil
 }

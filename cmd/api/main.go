@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/emirrfurkan/nsosyal-core/internal/auth"
 	"github.com/emirrfurkan/nsosyal-core/internal/config"
 	"github.com/emirrfurkan/nsosyal-core/internal/handler"
 	"github.com/emirrfurkan/nsosyal-core/internal/repository"
@@ -45,12 +46,21 @@ func run() error {
 
 	// Manual constructor injection: repository -> service -> handler.
 	userRepo := repository.NewPostgresUserRepository(pool)
-	userSvc := service.NewUserService(userRepo)
+	refreshRepo := repository.NewPostgresRefreshTokenRepository(pool)
+	tokenMgr := auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL)
+
+	userSvc := service.NewUserService(userRepo, cfg.BcryptCost)
+	authSvc := service.NewAuthService(userRepo, refreshRepo, tokenMgr, cfg.RefreshTokenTTL, cfg.BcryptCost)
 
 	if os.Getenv("GIN_MODE") == "" {
 		gin.SetMode(gin.ReleaseMode)
 	}
-	router := handler.NewRouter(handler.NewUserHandler(userSvc), handler.NewHealthHandler(pool))
+	router := handler.NewRouter(
+		handler.NewUserHandler(userSvc),
+		handler.NewAuthHandler(authSvc, userSvc),
+		handler.NewHealthHandler(pool),
+		tokenMgr,
+	)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
