@@ -36,3 +36,16 @@ Her karar: bağlam → seçenekler → karar → sonuç.
 
 **Neden:** Kısa ömürlü JWT her istekte DB sorgusunu engellerken, hash'li refresh token + rotation çalıntı token'ın sessizce kullanılmasını engeller. Faz 5'te `jti` kara listesi Redis'e eklendiğinde logout anlık olarak access token'ı da geçersiz kılacak.
 
+## 006 — Takipçi/Takip Sayaçları: `COUNT(*)` Yerine Transactional Sayaç Kolonu (Faz 3)
+
+**Bağlam:** Her profil yanıtında `follower_count` ve `following_count` alanlarının dönmesi gerekiyor.
+
+**Seçenekler:**
+1. Her profil isteğinde `SELECT COUNT(*) FROM follows WHERE ...` çalıştırmak.
+2. `users` tablosunda denormalize `follower_count` ve `following_count` kolonları tutup `follows` ekleme/silme ile **aynı transaction** içinde güncellemek.
+
+**Karar:** Seçenek 2 (transactional sayaç kolonları).
+
+**Neden:** Profil okuma yazmadan çok daha sıktır; sayaç kolonları profil sorgusuyla ekstra gidiş-dönüş olmadan $O(1)$ maliyetle döner (`docs/performance.md` ölçümleri). `INSERT INTO follows` ve iki `users` satırının güncellenmesi tek transaction içindedir; iki kullanıcının aynı anda birbirini takip etmesi durumunda deadlock oluşmaması için kullanıcı satırları `SELECT id FROM users WHERE id IN ($1, $2) ORDER BY id FOR UPDATE` ile deterministik sırada kilitlenir.
+
+

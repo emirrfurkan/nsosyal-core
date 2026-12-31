@@ -14,6 +14,7 @@ import (
 func NewRouter(
 	users *UserHandler,
 	authHandler *AuthHandler,
+	follows *FollowHandler,
 	health *HealthHandler,
 	verifier middleware.TokenVerifier,
 ) *gin.Engine {
@@ -45,6 +46,13 @@ func NewRouter(
 	u.GET("/:id", users.Get)
 	u.PATCH("/:id", users.Update)
 	u.DELETE("/:id", users.Delete)
+
+	if follows != nil {
+		u.POST("/:id/follow", follows.Follow)
+		u.DELETE("/:id/follow", follows.Unfollow)
+		u.GET("/:id/followers", follows.Followers)
+		u.GET("/:id/following", follows.Following)
+	}
 
 	r.NoRoute(func(c *gin.Context) {
 		writeError(c, http.StatusNotFound, "not_found", "route not found")

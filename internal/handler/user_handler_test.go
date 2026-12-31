@@ -37,13 +37,16 @@ func newTestEnv() *testEnv {
 
 	userRepo := repository.NewMemoryUserRepository()
 	refreshRepo := repository.NewMemoryRefreshTokenRepository()
+	followRepo := repository.NewMemoryFollowRepository(userRepo)
 	mgr := auth.NewTokenManager("0123456789abcdef0123456789abcdef", 15*time.Minute).WithClock(clock)
 	userSvc := service.NewUserService(userRepo, bcrypt.MinCost)
 	authSvc := service.NewAuthService(userRepo, refreshRepo, mgr, 7*24*time.Hour, bcrypt.MinCost).WithClock(clock)
+	followSvc := service.NewFollowService(followRepo, userRepo)
 
 	r := NewRouter(
 		NewUserHandler(userSvc),
 		NewAuthHandler(authSvc, userSvc),
+		NewFollowHandler(followSvc),
 		NewHealthHandler(okPinger{}),
 		mgr,
 	)
@@ -74,14 +77,14 @@ func errorCode(t *testing.T, w *httptest.ResponseRecorder) string {
 func TestHealth(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mgr := auth.NewTokenManager("0123456789abcdef0123456789abcdef", 15*time.Minute)
-	r := NewRouter(NewUserHandler(nil), NewAuthHandler(nil, nil), NewHealthHandler(okPinger{}), mgr)
+	r := NewRouter(NewUserHandler(nil), NewAuthHandler(nil, nil), nil, NewHealthHandler(okPinger{}), mgr)
 	if w := doReq(t, r, http.MethodGet, "/health", "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"ok"`) {
 		t.Fatalf("health: %d %s", w.Code, w.Body)
 	}
 	if w := doReq(t, r, http.MethodGet, "/ready", "", ""); w.Code != 200 {
 		t.Fatalf("ready: %d", w.Code)
 	}
-	r = NewRouter(NewUserHandler(nil), NewAuthHandler(nil, nil), NewHealthHandler(okPinger{err: errors.New("down")}), mgr)
+	r = NewRouter(NewUserHandler(nil), NewAuthHandler(nil, nil), nil, NewHealthHandler(okPinger{err: errors.New("down")}), mgr)
 	if w := doReq(t, r, http.MethodGet, "/ready", "", ""); w.Code != 503 {
 		t.Fatalf("ready with db down: %d", w.Code)
 	}
@@ -250,7 +253,7 @@ func TestInternalErrorDoesNotLeakDetails(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mgr := auth.NewTokenManager("0123456789abcdef0123456789abcdef", 15*time.Minute)
 	tok, _, _, _ := mgr.GenerateAccessToken("u1", model.RoleUser)
-	r := NewRouter(NewUserHandler(failingService{}), NewAuthHandler(nil, failingService{}), NewHealthHandler(okPinger{}), mgr)
+	r := NewRouter(NewUserHandler(failingService{}), NewAuthHandler(nil, failingService{}), nil, NewHealthHandler(okPinger{}), mgr)
 
 	w := doReq(t, r, http.MethodGet, "/api/v1/users/x", "", tok)
 	if w.Code != 500 || errorCode(t, w) != "internal_error" {

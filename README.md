@@ -4,7 +4,7 @@
 
 Go ile yazılmış, ölçeklenebilir bir sosyal medya backend'i. Kullanıcılar ve takip ilişkileri **PostgreSQL**'de, gönderiler **Couchbase**'te, cache / feed / kuyruk **Redis**'te tutulur.
 
-> Durum: **Faz 2 — Kimlik doğrulama ve güvenlik** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
+> Durum: **Faz 3 — Takip sistemi ve PostgreSQL derinliği** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
 
 ## Hızlı başlangıç
 
@@ -98,6 +98,17 @@ sequenceDiagram
 | GET | `/api/v1/users/{id}` | Bearer | Profil getir | 200 | 401, 404 |
 | PATCH | `/api/v1/users/{id}` | Sahibi / Admin | Kısmi güncelle | 200 | 400, 401, 403, 404, 409, 422 |
 | DELETE | `/api/v1/users/{id}` | Sahibi / Admin | Hesabı sil | 204 | 401, 403, 404 |
+
+### Takip Endpoint'leri (Faz 3)
+
+| Metot | Yol | Yetki | Açıklama | Başarılı | Hatalar |
+|---|---|---|---|---|---|
+| POST | `/api/v1/users/{id}/follow` | Bearer | Kullanıcıyı takip et (transactional sayaç) | 201 | 400 (kendini takip), 401, 404, 409 |
+| DELETE | `/api/v1/users/{id}/follow` | Bearer | Takipten çık | 204 | 400, 401, 404 |
+| GET | `/api/v1/users/{id}/followers?limit=&cursor=` | Bearer | Takipçiler (cursor pagination, tek JOIN) | 200 | 400, 401, 404 |
+| GET | `/api/v1/users/{id}/following?limit=&cursor=` | Bearer | Takip edilenler (cursor pagination, tek JOIN) | 200 | 400, 401, 404 |
+
+Performans ölçümleri (100k kullanıcı / 1M takip, `EXPLAIN ANALYZE`, `COUNT(*)` vs sayaç kolonu, N+1 vs `JOIN`) [docs/performance.md](docs/performance.md) dosyasında.
 
 ### Örnek Akış
 
