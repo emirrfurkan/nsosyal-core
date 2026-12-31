@@ -44,11 +44,11 @@ func NewPostgresUserRepository(db *pgxpool.Pool) *PostgresUserRepository {
 	return &PostgresUserRepository{db: db}
 }
 
-const userColumns = "id, username, email, password_hash, role, created_at"
+const userColumns = "id, username, email, password_hash, role, follower_count, following_count, created_at"
 
 func scanUser(row pgx.Row) (*model.User, error) {
 	var u model.User
-	if err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.FollowerCount, &u.FollowingCount, &u.CreatedAt); err != nil {
 		return nil, mapError(err)
 	}
 	return &u, nil
@@ -89,7 +89,7 @@ func (r *PostgresUserRepository) List(ctx context.Context, limit, offset int) ([
 	}
 	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.User, error) {
 		var u model.User
-		err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt)
+		err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.FollowerCount, &u.FollowingCount, &u.CreatedAt)
 		return u, err
 	})
 	if err != nil {

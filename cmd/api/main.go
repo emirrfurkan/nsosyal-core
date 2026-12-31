@@ -47,10 +47,12 @@ func run() error {
 	// Manual constructor injection: repository -> service -> handler.
 	userRepo := repository.NewPostgresUserRepository(pool)
 	refreshRepo := repository.NewPostgresRefreshTokenRepository(pool)
+	followRepo := repository.NewPostgresFollowRepository(pool)
 	tokenMgr := auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 
 	userSvc := service.NewUserService(userRepo, cfg.BcryptCost)
 	authSvc := service.NewAuthService(userRepo, refreshRepo, tokenMgr, cfg.RefreshTokenTTL, cfg.BcryptCost)
+	followSvc := service.NewFollowService(followRepo, userRepo)
 
 	if os.Getenv("GIN_MODE") == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -58,6 +60,7 @@ func run() error {
 	router := handler.NewRouter(
 		handler.NewUserHandler(userSvc),
 		handler.NewAuthHandler(authSvc, userSvc),
+		handler.NewFollowHandler(followSvc),
 		handler.NewHealthHandler(pool),
 		tokenMgr,
 	)

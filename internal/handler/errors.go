@@ -75,6 +75,12 @@ func handleError(c *gin.Context, err error) {
 		writeError(c, http.StatusUnauthorized, "unauthorized", "invalid or expired token")
 	case errors.Is(err, model.ErrForbidden):
 		writeError(c, http.StatusForbidden, "forbidden", "insufficient permissions")
+	case errors.Is(err, model.ErrSelfFollow):
+		writeError(c, http.StatusBadRequest, "self_follow", err.Error())
+	case errors.Is(err, model.ErrInvalidCursor):
+		writeError(c, http.StatusBadRequest, "invalid_cursor", err.Error())
+	case errors.Is(err, model.ErrAlreadyFollowing):
+		writeError(c, http.StatusConflict, "already_following", err.Error())
 	case errors.Is(err, model.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", "resource not found")
 	default:

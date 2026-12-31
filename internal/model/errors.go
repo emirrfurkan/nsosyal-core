@@ -19,6 +19,12 @@ var (
 	ErrInvalidToken = errors.New("invalid or expired token")
 	// ErrTokenReused is returned when a previously revoked refresh token is presented again.
 	ErrTokenReused = errors.New("refresh token has been revoked")
+	// ErrSelfFollow is returned when a user tries to follow or unfollow themselves.
+	ErrSelfFollow = errors.New("cannot follow yourself")
+	// ErrAlreadyFollowing is returned when a follow relationship already exists.
+	ErrAlreadyFollowing = errors.New("already following this user")
+	// ErrInvalidCursor is returned when a pagination cursor cannot be decoded.
+	ErrInvalidCursor = errors.New("invalid pagination cursor")
 )
 
 // ConflictError is returned when a unique field is already taken.
