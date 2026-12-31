@@ -1,0 +1,8 @@
+.git
+.github
+.env
+*.md
+docs
+loadtest
+bin
+coverage.*

@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: nsosyal
+          POSTGRES_PASSWORD: nsosyal
+          POSTGRES_DB: nsosyal
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nsosyal -d nsosyal"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://nsosyal:nsosyal@localhost:5432/nsosyal?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Migrations up -> down -> up (verifies both directions)
+        run: |
+          M="docker run --rm --network host -v ${{ github.workspace }}/migrations:/migrations migrate/migrate:v4.20.1 -path=/migrations -database $TEST_DATABASE_URL"
+          $M up
+          $M down -all
+          $M up
+
+      - name: Test (race + coverage)
+        run: go test -race -coverprofile=coverage.out ./...
+
+      - name: Coverage summary
+        run: go tool cover -func=coverage.out | tail -n 1 >> "$GITHUB_STEP_SUMMARY"
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t nsosyal-core:ci .

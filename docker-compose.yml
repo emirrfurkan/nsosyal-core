@@ -1,0 +1,50 @@
+name: nsosyal
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nsosyal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nsosyal}
+      POSTGRES_DB: ${POSTGRES_DB:-nsosyal}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Runs pending migrations once, then exits.
+  migrate:
+    image: migrate/migrate:v4.20.1
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://${POSTGRES_USER:-nsosyal}:${POSTGRES_PASSWORD:-nsosyal}@postgres:5432/${POSTGRES_DB:-nsosyal}?sslmode=disable"
+      - "up"
+    volumes:
+      - ./migrations:/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      args:
+        TARGET: api
+    environment:
+      PORT: "8080"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-nsosyal}:${POSTGRES_PASSWORD:-nsosyal}@postgres:5432/${POSTGRES_DB:-nsosyal}?sslmode=disable"
+    ports:
+      - "8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  pgdata:
