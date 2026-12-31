@@ -20,7 +20,7 @@ func NewPostgresRefreshTokenRepository(db *pgxpool.Pool) *PostgresRefreshTokenRe
 	return &PostgresRefreshTokenRepository{db: db}
 }
 
-const refreshTokenColumns = "id, user_id, token_hash, expires_at, revoked_at, created_at"
+const rtSelectCols = "id, user_id, token_hash, expires_at, revoked_at, created_at"
 
 func scanRefreshToken(row pgx.Row) (*model.RefreshToken, error) {
 	var rt model.RefreshToken
@@ -34,14 +34,14 @@ func (r *PostgresRefreshTokenRepository) Create(ctx context.Context, rt model.Re
 	row := r.db.QueryRow(ctx,
 		`INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
 		 VALUES ($1, $2, $3)
-		 RETURNING `+refreshTokenColumns,
+		 RETURNING `+rtSelectCols,
 		rt.UserID, rt.TokenHash, rt.ExpiresAt)
 	return scanRefreshToken(row)
 }
 
 func (r *PostgresRefreshTokenRepository) GetByHash(ctx context.Context, tokenHash string) (*model.RefreshToken, error) {
 	row := r.db.QueryRow(ctx,
-		`SELECT `+refreshTokenColumns+` FROM refresh_tokens WHERE token_hash = $1`,
+		`SELECT `+rtSelectCols+` FROM refresh_tokens WHERE token_hash = $1`,
 		tokenHash)
 	return scanRefreshToken(row)
 }
@@ -67,7 +67,7 @@ func (r *PostgresRefreshTokenRepository) Rotate(ctx context.Context, oldID strin
 	row := tx.QueryRow(ctx,
 		`INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
 		 VALUES ($1, $2, $3)
-		 RETURNING `+refreshTokenColumns,
+		 RETURNING `+rtSelectCols,
 		next.UserID, next.TokenHash, next.ExpiresAt)
 	created, err := scanRefreshToken(row)
 	if err != nil {
