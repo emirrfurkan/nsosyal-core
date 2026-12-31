@@ -5,10 +5,18 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/emirrfurkan/nsosyal-core/internal/middleware"
+	"github.com/emirrfurkan/nsosyal-core/internal/model"
 )
 
 // NewRouter wires all routes. Dependencies are injected by the caller.
-func NewRouter(users *UserHandler, health *HealthHandler) *gin.Engine {
+func NewRouter(
+	users *UserHandler,
+	authHandler *AuthHandler,
+	health *HealthHandler,
+	verifier middleware.TokenVerifier,
+) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.CustomRecovery(func(c *gin.Context, rec any) {
 		slog.ErrorContext(c.Request.Context(), "panic recovered", "panic", rec, "path", c.FullPath())
@@ -19,8 +27,20 @@ func NewRouter(users *UserHandler, health *HealthHandler) *gin.Engine {
 	r.GET("/ready", health.Ready)
 
 	v1 := r.Group("/api/v1")
-	u := v1.Group("/users")
-	u.POST("", users.Create)
+
+	// Public authentication routes
+	authGroup := v1.Group("/auth")
+	authGroup.POST("/register", authHandler.Register)
+	authGroup.POST("/login", authHandler.Login)
+	authGroup.POST("/refresh", authHandler.Refresh)
+	authGroup.POST("/logout", authHandler.Logout)
+
+	// Authenticated routes
+	authed := v1.Group("", middleware.Authenticate(verifier))
+	authed.GET("/auth/me", authHandler.Me)
+
+	u := authed.Group("/users")
+	u.POST("", middleware.RequireRole(model.RoleAdmin), users.Create)
 	u.GET("", users.List)
 	u.GET("/:id", users.Get)
 	u.PATCH("/:id", users.Update)

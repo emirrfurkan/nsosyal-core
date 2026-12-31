@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/emirrfurkan/nsosyal-core/internal/middleware"
 	"github.com/emirrfurkan/nsosyal-core/internal/model"
 )
 
@@ -16,8 +17,8 @@ type UserService interface {
 	Create(ctx context.Context, in model.CreateUserInput) (*model.User, error)
 	Get(ctx context.Context, id string) (*model.User, error)
 	List(ctx context.Context, limit, offset int) ([]model.User, error)
-	Update(ctx context.Context, id string, in model.UpdateUserInput) (*model.User, error)
-	Delete(ctx context.Context, id string) error
+	Update(ctx context.Context, actor *model.AuthClaims, id string, in model.UpdateUserInput) (*model.User, error)
+	Delete(ctx context.Context, actor *model.AuthClaims, id string) error
 }
 
 type UserHandler struct {
@@ -29,13 +30,15 @@ func NewUserHandler(svc UserService) *UserHandler {
 }
 
 type createUserRequest struct {
-	Username string `json:"username"`
-	Email    string `json:"email"`
+	Username string `json:"username" binding:"required,min=3,max=30"`
+	Email    string `json:"email" binding:"required,email,max=254"`
+	Password string `json:"password" binding:"required,min=8,max=72"`
+	Role     string `json:"role" binding:"omitempty,oneof=user admin"`
 }
 
 type updateUserRequest struct {
-	Username *string `json:"username"`
-	Email    *string `json:"email"`
+	Username *string `json:"username" binding:"omitempty,min=3,max=30"`
+	Email    *string `json:"email" binding:"omitempty,email,max=254"`
 }
 
 type listUsersResponse struct {
@@ -47,10 +50,15 @@ type listUsersResponse struct {
 func (h *UserHandler) Create(c *gin.Context) {
 	var req createUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		writeError(c, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
+		handleBindError(c, err)
 		return
 	}
-	u, err := h.svc.Create(c.Request.Context(), model.CreateUserInput{Username: req.Username, Email: req.Email})
+	u, err := h.svc.Create(c.Request.Context(), model.CreateUserInput{
+		Username: req.Username,
+		Email:    req.Email,
+		Password: req.Password,
+		Role:     req.Role,
+	})
 	if err != nil {
 		handleError(c, err)
 		return
@@ -89,12 +97,20 @@ func (h *UserHandler) List(c *gin.Context) {
 }
 
 func (h *UserHandler) Update(c *gin.Context) {
-	var req updateUserRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		writeError(c, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
+	claims, ok := middleware.ClaimsFromContext(c)
+	if !ok {
+		writeError(c, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	u, err := h.svc.Update(c.Request.Context(), c.Param("id"), model.UpdateUserInput{Username: req.Username, Email: req.Email})
+	var req updateUserRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		handleBindError(c, err)
+		return
+	}
+	u, err := h.svc.Update(c.Request.Context(), claims, c.Param("id"), model.UpdateUserInput{
+		Username: req.Username,
+		Email:    req.Email,
+	})
 	if err != nil {
 		handleError(c, err)
 		return
@@ -103,7 +119,12 @@ func (h *UserHandler) Update(c *gin.Context) {
 }
 
 func (h *UserHandler) Delete(c *gin.Context) {
-	if err := h.svc.Delete(c.Request.Context(), c.Param("id")); err != nil {
+	claims, ok := middleware.ClaimsFromContext(c)
+	if !ok {
+		writeError(c, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	if err := h.svc.Delete(c.Request.Context(), claims, c.Param("id")); err != nil {
 		handleError(c, err)
 		return
 	}

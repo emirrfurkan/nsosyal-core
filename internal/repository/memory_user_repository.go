@@ -45,7 +45,18 @@ func (r *MemoryUserRepository) Create(_ context.Context, in model.CreateUserInpu
 	if err := r.conflict("", in.Username, in.Email); err != nil {
 		return nil, err
 	}
-	u := model.User{ID: uuid.NewString(), Username: in.Username, Email: in.Email, CreatedAt: r.now().UTC()}
+	role := in.Role
+	if role == "" {
+		role = model.RoleUser
+	}
+	u := model.User{
+		ID:           uuid.NewString(),
+		Username:     in.Username,
+		Email:        in.Email,
+		PasswordHash: in.PasswordHash,
+		Role:         role,
+		CreatedAt:    r.now().UTC(),
+	}
 	r.users[u.ID] = u
 	return &u, nil
 }
@@ -58,6 +69,30 @@ func (r *MemoryUserRepository) GetByID(_ context.Context, id string) (*model.Use
 		return nil, model.ErrNotFound
 	}
 	return &u, nil
+}
+
+func (r *MemoryUserRepository) GetByEmail(_ context.Context, email string) (*model.User, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, u := range r.users {
+		if u.Email == email {
+			cp := u
+			return &cp, nil
+		}
+	}
+	return nil, model.ErrNotFound
+}
+
+func (r *MemoryUserRepository) GetByUsername(_ context.Context, username string) (*model.User, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, u := range r.users {
+		if u.Username == username {
+			cp := u
+			return &cp, nil
+		}
+	}
+	return nil, model.ErrNotFound
 }
 
 func (r *MemoryUserRepository) List(_ context.Context, limit, offset int) ([]model.User, error) {

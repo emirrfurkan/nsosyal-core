@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
 
+	"github.com/emirrfurkan/nsosyal-core/internal/auth"
 	"github.com/emirrfurkan/nsosyal-core/internal/model"
 	"github.com/emirrfurkan/nsosyal-core/internal/repository"
 )
@@ -22,11 +24,16 @@ var usernamePattern = regexp.MustCompile(`^[a-z0-9_]{3,30}$`)
 
 // UserService holds the business rules for users.
 type UserService struct {
-	repo repository.UserRepository
+	repo       repository.UserRepository
+	bcryptCost int
 }
 
-func NewUserService(repo repository.UserRepository) *UserService {
-	return &UserService{repo: repo}
+func NewUserService(repo repository.UserRepository, bcryptCost ...int) *UserService {
+	cost := bcrypt.DefaultCost
+	if len(bcryptCost) > 0 && bcryptCost[0] >= bcrypt.MinCost {
+		cost = bcryptCost[0]
+	}
+	return &UserService{repo: repo, bcryptCost: cost}
 }
 
 func (s *UserService) Create(ctx context.Context, in model.CreateUserInput) (*model.User, error) {
@@ -38,7 +45,28 @@ func (s *UserService) Create(ctx context.Context, in model.CreateUserInput) (*mo
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.Create(ctx, model.CreateUserInput{Username: username, Email: email})
+	role := in.Role
+	if role == "" {
+		role = model.RoleUser
+	}
+	if role != model.RoleUser && role != model.RoleAdmin {
+		return nil, &model.ValidationError{Field: "role", Message: "must be user or admin"}
+	}
+
+	hash := in.PasswordHash
+	if hash == "" {
+		hash, err = auth.HashPassword(in.Password, s.bcryptCost)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return s.repo.Create(ctx, model.CreateUserInput{
+		Username:     username,
+		Email:        email,
+		PasswordHash: hash,
+		Role:         role,
+	})
 }
 
 func (s *UserService) Get(ctx context.Context, id string) (*model.User, error) {
@@ -58,7 +86,10 @@ func (s *UserService) List(ctx context.Context, limit, offset int) ([]model.User
 	return s.repo.List(ctx, limit, offset)
 }
 
-func (s *UserService) Update(ctx context.Context, id string, in model.UpdateUserInput) (*model.User, error) {
+func (s *UserService) Update(ctx context.Context, actor *model.AuthClaims, id string, in model.UpdateUserInput) (*model.User, error) {
+	if !canManageUser(actor, id) {
+		return nil, model.ErrForbidden
+	}
 	if in.Username == nil && in.Email == nil {
 		return nil, &model.ValidationError{Field: "body", Message: "at least one of username or email is required"}
 	}
@@ -83,11 +114,18 @@ func (s *UserService) Update(ctx context.Context, id string, in model.UpdateUser
 	return s.repo.Update(ctx, id, out)
 }
 
-func (s *UserService) Delete(ctx context.Context, id string) error {
+func (s *UserService) Delete(ctx context.Context, actor *model.AuthClaims, id string) error {
+	if !canManageUser(actor, id) {
+		return model.ErrForbidden
+	}
 	if !isUUID(id) {
 		return model.ErrNotFound
 	}
 	return s.repo.Delete(ctx, id)
+}
+
+func canManageUser(actor *model.AuthClaims, targetID string) bool {
+	return actor != nil && (actor.Role == model.RoleAdmin || actor.UserID == targetID)
 }
 
 func normalizeUsername(v string) (string, error) {

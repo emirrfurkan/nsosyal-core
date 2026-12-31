@@ -44,25 +44,39 @@ func NewPostgresUserRepository(db *pgxpool.Pool) *PostgresUserRepository {
 	return &PostgresUserRepository{db: db}
 }
 
-const userColumns = "id, username, email, created_at"
+const userColumns = "id, username, email, password_hash, role, created_at"
 
 func scanUser(row pgx.Row) (*model.User, error) {
 	var u model.User
-	if err := row.Scan(&u.ID, &u.Username, &u.Email, &u.CreatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt); err != nil {
 		return nil, mapError(err)
 	}
 	return &u, nil
 }
 
 func (r *PostgresUserRepository) Create(ctx context.Context, in model.CreateUserInput) (*model.User, error) {
+	role := in.Role
+	if role == "" {
+		role = model.RoleUser
+	}
 	row := r.db.QueryRow(ctx,
-		`INSERT INTO users (username, email) VALUES ($1, $2) RETURNING `+userColumns,
-		in.Username, in.Email)
+		`INSERT INTO users (username, email, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING `+userColumns,
+		in.Username, in.Email, in.PasswordHash, role)
 	return scanUser(row)
 }
 
 func (r *PostgresUserRepository) GetByID(ctx context.Context, id string) (*model.User, error) {
 	row := r.db.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, id)
+	return scanUser(row)
+}
+
+func (r *PostgresUserRepository) GetByEmail(ctx context.Context, email string) (*model.User, error) {
+	row := r.db.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE email = $1`, email)
+	return scanUser(row)
+}
+
+func (r *PostgresUserRepository) GetByUsername(ctx context.Context, username string) (*model.User, error) {
+	row := r.db.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE username = $1`, username)
 	return scanUser(row)
 }
 
@@ -75,7 +89,7 @@ func (r *PostgresUserRepository) List(ctx context.Context, limit, offset int) ([
 	}
 	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.User, error) {
 		var u model.User
-		err := row.Scan(&u.ID, &u.Username, &u.Email, &u.CreatedAt)
+		err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt)
 		return u, err
 	})
 	if err != nil {
