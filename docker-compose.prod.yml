@@ -1,0 +1,146 @@
+name: nsosyal-prod
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-nsosyal}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: always
+
+  migrate:
+    image: migrate/migrate:v4.20.1
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://${POSTGRES_USER:?POSTGRES_USER is required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-nsosyal}?sslmode=disable"
+      - "up"
+    volumes:
+      - ./migrations:/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  couchbase:
+    image: couchbase:community
+    volumes:
+      - cbdata:/opt/couchbase/var
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8091/ui/index.html || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 40
+    restart: always
+
+  couchbase-init:
+    image: couchbase:community
+    entrypoint: ["/bin/bash", "/init/couchbase-init.sh"]
+    environment:
+      COUCHBASE_HOST: couchbase
+      COUCHBASE_USERNAME: ${COUCHBASE_USERNAME:?COUCHBASE_USERNAME is required}
+      COUCHBASE_PASSWORD: ${COUCHBASE_PASSWORD:?COUCHBASE_PASSWORD is required}
+      COUCHBASE_BUCKET: ${COUCHBASE_BUCKET:-nsosyal}
+      COUCHBASE_SCOPE: ${COUCHBASE_SCOPE:-app}
+    volumes:
+      - ./scripts/couchbase-init.sh:/init/couchbase-init.sh:ro
+    depends_on:
+      couchbase:
+        condition: service_healthy
+    restart: "no"
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: always
+
+  api:
+    image: nsosyal-core:prod
+    build:
+      context: .
+    entrypoint: ["/api"]
+    environment:
+      PORT: "8080"
+      GIN_MODE: "release"
+      DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-nsosyal}?sslmode=disable"
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET (min 32 chars) is required}"
+      ACCESS_TOKEN_TTL: "${ACCESS_TOKEN_TTL:-15m}"
+      REFRESH_TOKEN_TTL: "${REFRESH_TOKEN_TTL:-336h}"
+      BCRYPT_COST: "${BCRYPT_COST:-12}"
+      COUCHBASE_CONN_STR: "couchbase://couchbase"
+      COUCHBASE_USERNAME: "${COUCHBASE_USERNAME}"
+      COUCHBASE_PASSWORD: "${COUCHBASE_PASSWORD}"
+      COUCHBASE_BUCKET: "${COUCHBASE_BUCKET:-nsosyal}"
+      COUCHBASE_SCOPE: "${COUCHBASE_SCOPE:-app}"
+      REDIS_ADDR: "redis:6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+      CACHE_ENABLED: "${CACHE_ENABLED:-true}"
+      RATE_LIMIT_GENERAL: "${RATE_LIMIT_GENERAL:-120}"
+      RATE_LIMIT_LOGIN: "${RATE_LIMIT_LOGIN:-10}"
+      RATE_LIMIT_WINDOW: "${RATE_LIMIT_WINDOW:-1m}"
+      ENABLE_PPROF: "false"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      couchbase-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: always
+
+  worker:
+    image: nsosyal-core:prod
+    build:
+      context: .
+    entrypoint: ["/worker"]
+    environment:
+      DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-nsosyal}?sslmode=disable"
+      REDIS_ADDR: "redis:6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD}"
+      WORKER_CONCURRENCY: "${WORKER_CONCURRENCY:-4}"
+      WORKER_CLAIM_IDLE: "${WORKER_CLAIM_IDLE:-60s}"
+      WORKER_CLAIM_INTERVAL: "${WORKER_CLAIM_INTERVAL:-15s}"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: always
+
+  # Automatic HTTPS (when DOMAIN is set to your domain) or HTTP demo on :80.
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: "${DOMAIN:-:80}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    restart: always
+
+volumes:
+  pgdata:
+  cbdata:
+  redisdata:
+  caddy_data:
+  caddy_config:
