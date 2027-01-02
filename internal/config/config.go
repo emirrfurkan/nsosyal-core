@@ -32,6 +32,13 @@ type Config struct {
 	CouchbasePassword string
 	CouchbaseBucket   string
 	CouchbaseScope    string
+	RedisAddr         string
+	RedisPassword     string
+	RedisDB           int
+	CacheEnabled      bool
+	RateLimitGeneral  int
+	RateLimitLogin    int
+	RateLimitWindow   time.Duration
 }
 
 // Load reads configuration from the environment and applies defaults.
@@ -49,6 +56,13 @@ func Load() (*Config, error) {
 		CouchbasePassword: getEnv("COUCHBASE_PASSWORD", "password"),
 		CouchbaseBucket:   getEnv("COUCHBASE_BUCKET", "nsosyal"),
 		CouchbaseScope:    getEnv("COUCHBASE_SCOPE", "app"),
+		RedisAddr:         getEnv("REDIS_ADDR", "localhost:6379"),
+		RedisPassword:     os.Getenv("REDIS_PASSWORD"),
+		RedisDB:           0,
+		CacheEnabled:      true,
+		RateLimitGeneral:  120,
+		RateLimitLogin:    10,
+		RateLimitWindow:   time.Minute,
 	}
 
 	if v := os.Getenv("SHUTDOWN_TIMEOUT"); v != "" {
@@ -81,6 +95,46 @@ func Load() (*Config, error) {
 			return nil, errors.New("BCRYPT_COST must be an integer between 10 and 14")
 		}
 		cfg.BcryptCost = c
+	}
+
+	if v := os.Getenv("REDIS_DB"); v != "" {
+		db, err := strconv.Atoi(v)
+		if err != nil || db < 0 {
+			return nil, errors.New("REDIS_DB must be a non-negative integer")
+		}
+		cfg.RedisDB = db
+	}
+
+	if v := os.Getenv("CACHE_ENABLED"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, errors.New("CACHE_ENABLED must be true or false")
+		}
+		cfg.CacheEnabled = b
+	}
+
+	if v := os.Getenv("RATE_LIMIT_GENERAL"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return nil, errors.New("RATE_LIMIT_GENERAL must be a positive integer")
+		}
+		cfg.RateLimitGeneral = n
+	}
+
+	if v := os.Getenv("RATE_LIMIT_LOGIN"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return nil, errors.New("RATE_LIMIT_LOGIN must be a positive integer")
+		}
+		cfg.RateLimitLogin = n
+	}
+
+	if v := os.Getenv("RATE_LIMIT_WINDOW"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return nil, errors.New("RATE_LIMIT_WINDOW must be a positive duration like 1m")
+		}
+		cfg.RateLimitWindow = d
 	}
 
 	if cfg.DatabaseURL == "" {

@@ -12,6 +12,7 @@ import (
 	"github.com/emirrfurkan/nsosyal-core/internal/auth"
 	"github.com/emirrfurkan/nsosyal-core/internal/model"
 	"github.com/emirrfurkan/nsosyal-core/internal/repository"
+	"github.com/emirrfurkan/nsosyal-core/internal/repository/redisstore"
 )
 
 const (
@@ -25,6 +26,7 @@ var usernamePattern = regexp.MustCompile(`^[a-z0-9_]{3,30}$`)
 // UserService holds the business rules for users.
 type UserService struct {
 	repo       repository.UserRepository
+	cache      *redisstore.Cache
 	bcryptCost int
 }
 
@@ -34,6 +36,12 @@ func NewUserService(repo repository.UserRepository, bcryptCost ...int) *UserServ
 		cost = bcryptCost[0]
 	}
 	return &UserService{repo: repo, bcryptCost: cost}
+}
+
+// WithCache attaches a Redis cache-aside layer for user lookups.
+func (s *UserService) WithCache(cache *redisstore.Cache) *UserService {
+	s.cache = cache
+	return s
 }
 
 func (s *UserService) Create(ctx context.Context, in model.CreateUserInput) (*model.User, error) {
@@ -73,7 +81,9 @@ func (s *UserService) Get(ctx context.Context, id string) (*model.User, error) {
 	if !isUUID(id) {
 		return nil, model.ErrNotFound
 	}
-	return s.repo.GetByID(ctx, id)
+	return redisstore.GetOrLoad(ctx, s.cache, redisstore.UserCacheKey(id), func(ctx context.Context) (*model.User, error) {
+		return s.repo.GetByID(ctx, id)
+	})
 }
 
 // List clamps pagination parameters to safe bounds.
@@ -111,7 +121,12 @@ func (s *UserService) Update(ctx context.Context, actor *model.AuthClaims, id st
 		}
 		out.Email = &e
 	}
-	return s.repo.Update(ctx, id, out)
+	u, err := s.repo.Update(ctx, id, out)
+	if err != nil {
+		return nil, err
+	}
+	s.cache.Delete(ctx, redisstore.UserCacheKey(id))
+	return u, nil
 }
 
 func (s *UserService) Delete(ctx context.Context, actor *model.AuthClaims, id string) error {
@@ -121,7 +136,11 @@ func (s *UserService) Delete(ctx context.Context, actor *model.AuthClaims, id st
 	if !isUUID(id) {
 		return model.ErrNotFound
 	}
-	return s.repo.Delete(ctx, id)
+	if err := s.repo.Delete(ctx, id); err != nil {
+		return err
+	}
+	s.cache.Delete(ctx, redisstore.UserCacheKey(id))
+	return nil
 }
 
 func canManageUser(actor *model.AuthClaims, targetID string) bool {

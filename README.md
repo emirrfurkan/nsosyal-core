@@ -4,7 +4,7 @@
 
 Go ile yazılmış, ölçeklenebilir bir sosyal medya backend'i. Kullanıcılar ve takip ilişkileri **PostgreSQL**'de, gönderiler **Couchbase**'te, cache / feed / kuyruk **Redis**'te tutulur.
 
-> Durum: **Faz 4 — Gönderi ve yorumlar (Couchbase)** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
+> Durum: **Faz 5 — Redis (cache, beğeni, rate limit, logout kara listesi)** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
 
 ## Hızlı başlangıç
 
@@ -32,9 +32,10 @@ make lint       # go vet + golangci-lint
 
 ```mermaid
 flowchart LR
-    C[İstemci] -->|HTTP/JSON| MW[middleware<br/>JWT Auth / RBAC]
+    C[İstemci] -->|HTTP/JSON| MW[middleware<br/>JWT Auth + Kara Liste + Rate Limit]
     MW --> H[handler<br/>Gin]
-    H --> S[service<br/>iş kuralları & sahiplik]
+    H --> S[service<br/>cache-aside + singleflight]
+    S --> RD[(Redis<br/>cache, likes, rl, bl)]
     S --> R[repository<br/>interface]
     R --> PG[(PostgreSQL<br/>users, auth, follows)]
     R --> CB[(Couchbase<br/>posts, comments)]
@@ -119,7 +120,9 @@ Performans ölçümleri (100k kullanıcı / 1M takip, `EXPLAIN ANALYZE`, `COUNT(
 |---|---|---|---|---|---|
 | POST | `/api/v1/posts` | Bearer | Gönderi oluştur (≤280 karakter, otomatik `#hashtag` çıkarma, KV `Insert`) | 201 | 400, 401, 422 |
 | GET | `/api/v1/posts/{id}` | Bearer | Gönderi getir (KV `Get`) | 200 | 401, 404 |
-| DELETE | `/api/v1/posts/{id}` | Sahibi / Admin | Gönderi sil (KV `Remove`) | 204 | 401, 403, 404 |
+| DELETE | `/api/v1/posts/{id}` | Sahibi / Admin | Gönderi sil (KV `Remove` + cache/like temizliği) | 204 | 401, 403, 404 |
+| POST | `/api/v1/posts/{id}/like` | Bearer | Beğen (idempotent `SADD post:{id}:likes`) | 200 | 401, 404 |
+| DELETE | `/api/v1/posts/{id}/like` | Bearer | Beğeniyi kaldır (`SREM`) | 204 | 401, 404 |
 | GET | `/api/v1/users/{id}/posts?limit=&cursor=` | Bearer | Kullanıcının gönderileri (SQL++ named params + ikincil indeks) | 200 | 400, 401, 404 |
 | POST | `/api/v1/posts/{id}/comments` | Bearer | Yorum / yanıt (`parentId`) ekle (KV `Insert`) | 201 | 400, 401, 404, 422 |
 | GET | `/api/v1/posts/{id}/comments?limit=&cursor=` | Bearer | Gönderinin yorumları (SQL++ named params + cursor) | 200 | 400, 401, 404 |

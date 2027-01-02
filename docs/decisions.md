@@ -56,5 +56,16 @@ Her karar: bağlam → seçenekler → karar → sonuç.
 
 **Neden (mülakat özeti):** Kullanıcı kayıtları, benzersiz `username`/`email` kısıtları, refresh token rotation ve takip+sayaç güncellemeleri çok-satırlı ACID transaction ve yabancı anahtar bütünlüğü ister; PostgreSQL burada en güçlü ve güvenli seçimdir. Buna karşılık gönderiler ve yorumlar çoğunlukla kendi kimliğiyle (`post::<uuid>`) tekil veya toplu (feed multi-get) okunan, içine `hashtags[]` veya ileride medya/eklenti alanları şema migration'ı olmadan eklenebilen bağımsız JSON dokümanlarıdır. Couchbase, bellek-öncelikli KV motoruyla tekil/toplu `Get` işlemlerini milisaniye altında sunarken, aynı veri üzerinde ikincil indeks + SQL++ ile yazarın gönderilerini veya gönderinin yorumlarını cursor ile sorgulamaya izin verir. Ayrıca gönderi hacmi büyüdüğünde Couchbase'i düğüm ekleyerek yatayda (sharding/vBucket) ölçeklemek ilişkisel bir tabloyu parçalamaktan çok daha kolaydır. Böylece her veritabanı kendi en güçlü olduğu iş yükünü (polyglot persistence) üstlenir.
 
+## 008 — Redis Cache Stratejisi, Sliding Window Rate Limit ve JWT Kara Listesi (Faz 5)
+
+**Bağlam:** Profil (`GET /users/{id}`) ve gönderi (`GET /posts/{id}`) okumaları sistemin en sıcak yollarıdır; beğeniler yoğun eşzamanlı yazma alır; logout sonrası access token'ın 15 dk daha geçerli kalması güvenlik açığı yaratabilir.
+
+**Karar:**
+- **Cache-aside + Jitter + Negatif Cache + Singleflight:** `user:{id}` ve `post:{id}` 5 dk + rastgele 0–30 sn jitter ile saklanır; güncelleme/silme/takip işlemlerinde anında silinir (invalidation). Olmayan kayıtlar 30 sn `"__NOT_FOUND__"` olarak önbelleklenir (penetration koruması); `singleflight` eşzamanlı miss'leri tek DB sorgusuna indirir (stampede koruması).
+- **Beğeni:** `post:{id}:likes` Redis `SET` (`SADD`/`SREM`/`SCARD`/`SISMEMBER`) ile doğal idempotency ve pipelined toplu okuma sağlanır.
+- **Rate Limit:** Sabit pencere sınır patlamalarını (boundary burst) önlemek için atomik Lua script'li ZSET sliding window (`rl:{userId|IP}:{rota}`) kullanılır; login rotasına daha sıkı limit uygulanır.
+- **Logout Kara Listesi:** Çıkışta access token'ın `jti`'si kalan ömrü kadar TTL ile `bl:{jti}` olarak Redis'e yazılır ve auth middleware her istekte kontrol eder.
+
+
 
 

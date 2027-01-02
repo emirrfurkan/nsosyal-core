@@ -126,3 +126,25 @@ SELECT p.id, p.authorId, p.text, p.hashtags, p.createdAt
 
 Koleksiyon büyüdükçe Primary Scan süresi doküman sayısıyla doğrusal artarken ikincil indeks yalnızca ilgili yazarın girdilerini tarayarak sabit/düşük gecikmede kalır.
 
+---
+
+## Faz 5 — Redis Cache-Aside, Singleflight ve Rate Limit Ölçümleri
+
+### 1. Cache Açık vs Kapalı Okuma Süresi (Tek İstemci, 100 Ardışık İstek Ortalaması)
+
+Docker Compose ortamında (PostgreSQL + Couchbase + Redis + API) `CACHE_ENABLED=true` vs `CACHE_ENABLED=false`:
+
+| Endpoint | Cache Açık (`CACHE_ENABLED=true`) | Cache Kapalı (`CACHE_ENABLED=false`) | Not |
+|---|---:|---:|---|
+| `GET /api/v1/users/{id}` | **1.330 ms** | **1.235 ms** | Tek istemcide sıcak Postgres PK (`shared buffers`) zaten ~0.2 ms |
+| `GET /api/v1/posts/{id}` | **1.583 ms** | **1.219 ms** | Couchbase bellek-içi KV tekil okumada benzer gecikmede |
+
+**Mühendislik gözlemi:** Tekil/ardışık yerel istekte sıcak DB buffer'ı ile Redis gecikmesi birbirine çok yakındır (hatta JSON marshal + ekstra Redis ağı ~0.1–0.3 ms ekler). Redis cache-aside'ın asıl kazancı **yüksek eşzamanlılıkta** PostgreSQL bağlantı havuzunu (`MaxConns=20`) koruyarak DB yükünü sıfıra yaklaştırması, negatif cache ile olmayan ID taramalarını (penetration) DB'ye iletmemesi ve `singleflight` ile aynı anahtara gelen eşzamanlı miss dalgasını (stampede) tek DB sorgusuna indirmesidir. Yüksek eşzamanlılıktaki `req/s` ve `p95` farkı Faz 8 `k6` yük testinde (`docs/loadtest.md`) ölçülecektir.
+
+### 2. Doğrulanan Redis Davranışları
+
+- **Singleflight stampede koruması:** 25 eşzamanlı cache miss → yalnızca **1** DB okuması (`internal/repository/redisstore/redisstore_test.go`).
+- **Sliding-window rate limit:** Login rotasında sınır aşımında `429 Too Many Requests`, `Retry-After` ve `X-RateLimit-Remaining: 0` döndü.
+- **Logout JWT kara listesi:** `POST /api/v1/auth/logout` sonrası aynı access token ile `GET /api/v1/auth/me` anında `401 token_revoked` döndü.
+
+

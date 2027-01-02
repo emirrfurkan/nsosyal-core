@@ -12,11 +12,14 @@ const (
 )
 
 // Post is stored in Couchbase under key `post::<id>` in scope `app`, collection `posts`.
+// LikeCount and LikedByMe are enriched at read time from Redis Sets.
 type Post struct {
 	ID        string    `json:"id"`
 	AuthorID  string    `json:"authorId"`
 	Text      string    `json:"text"`
 	Hashtags  []string  `json:"hashtags"`
+	LikeCount int64     `json:"likeCount"`
+	LikedByMe bool      `json:"likedByMe"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -10,13 +11,25 @@ import (
 
 	"github.com/emirrfurkan/nsosyal-core/internal/model"
 	"github.com/emirrfurkan/nsosyal-core/internal/repository"
+	"github.com/emirrfurkan/nsosyal-core/internal/repository/redisstore"
 )
 
-// PostService manages post and comment creation, ownership checks, and cursor listing.
+// LikeStore abstracts Redis Set operations for post likes.
+type LikeStore interface {
+	Like(ctx context.Context, postID, userID string) (int64, error)
+	Unlike(ctx context.Context, postID, userID string) error
+	Stats(ctx context.Context, postID, viewerID string) (redisstore.LikeStats, error)
+	StatsMany(ctx context.Context, postIDs []string, viewerID string) (map[string]redisstore.LikeStats, error)
+	Delete(ctx context.Context, postID string) error
+}
+
+// PostService manages post and comment creation, ownership checks, caching, likes, and cursor listing.
 type PostService struct {
 	posts    repository.PostRepository
 	comments repository.CommentRepository
 	users    repository.UserRepository
+	cache    *redisstore.Cache
+	likes    LikeStore
 	now      func() time.Time
 }
 
@@ -38,6 +51,16 @@ func (s *PostService) WithClock(now func() time.Time) *PostService {
 	return s
 }
 
+func (s *PostService) WithCache(cache *redisstore.Cache) *PostService {
+	s.cache = cache
+	return s
+}
+
+func (s *PostService) WithLikes(likes LikeStore) *PostService {
+	s.likes = likes
+	return s
+}
+
 func (s *PostService) CreatePost(ctx context.Context, in model.CreatePostInput) (*model.Post, error) {
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
@@ -56,31 +79,78 @@ func (s *PostService) CreatePost(ctx context.Context, in model.CreatePostInput) 
 	return s.posts.Create(ctx, p)
 }
 
-func (s *PostService) GetPost(ctx context.Context, id string) (*model.Post, error) {
+func (s *PostService) getBasePost(ctx context.Context, id string) (*model.Post, error) {
 	if !isUUID(id) {
 		return nil, model.ErrNotFound
 	}
-	return s.posts.GetByID(ctx, id)
+	return redisstore.GetOrLoad(ctx, s.cache, redisstore.PostCacheKey(id), func(ctx context.Context) (*model.Post, error) {
+		return s.posts.GetByID(ctx, id)
+	})
+}
+
+func (s *PostService) GetPost(ctx context.Context, id string, viewerID ...string) (*model.Post, error) {
+	p, err := s.getBasePost(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.likes != nil {
+		vid := ""
+		if len(viewerID) > 0 {
+			vid = viewerID[0]
+		}
+		st, lErr := s.likes.Stats(ctx, id, vid)
+		if lErr != nil {
+			slog.WarnContext(ctx, "like stats lookup failed", "post_id", id, "err", lErr)
+		} else {
+			p.LikeCount = st.Count
+			p.LikedByMe = st.LikedByMe
+		}
+	}
+	return p, nil
 }
 
 func (s *PostService) DeletePost(ctx context.Context, actor *model.AuthClaims, id string) error {
 	if actor == nil {
 		return model.ErrUnauthorized
 	}
-	if !isUUID(id) {
-		return model.ErrNotFound
-	}
-	p, err := s.posts.GetByID(ctx, id)
+	p, err := s.getBasePost(ctx, id)
 	if err != nil {
 		return err
 	}
 	if actor.Role != model.RoleAdmin && actor.UserID != p.AuthorID {
 		return model.ErrForbidden
 	}
-	return s.posts.Delete(ctx, id)
+	if err := s.posts.Delete(ctx, id); err != nil {
+		return err
+	}
+	s.cache.Delete(ctx, redisstore.PostCacheKey(id))
+	if s.likes != nil {
+		_ = s.likes.Delete(ctx, id)
+	}
+	return nil
 }
 
-func (s *PostService) ListUserPosts(ctx context.Context, userID string, limit int, cursorStr string) (*model.PostPage, error) {
+func (s *PostService) LikePost(ctx context.Context, postID, userID string) (int64, error) {
+	if _, err := s.getBasePost(ctx, postID); err != nil {
+		return 0, err
+	}
+	if s.likes == nil {
+		return 0, nil
+	}
+	return s.likes.Like(ctx, postID, userID)
+}
+
+func (s *PostService) UnlikePost(ctx context.Context, postID, userID string) error {
+	if _, err := s.getBasePost(ctx, postID); err != nil {
+		return err
+	}
+	if s.likes == nil {
+		return nil
+	}
+	return s.likes.Unlike(ctx, postID, userID)
+}
+
+func (s *PostService) ListUserPosts(ctx context.Context, userID string, limit int, cursorStr string, viewerID ...string) (*model.PostPage, error) {
 	if !isUUID(userID) {
 		return nil, model.ErrNotFound
 	}
@@ -108,6 +178,24 @@ func (s *PostService) ListUserPosts(ctx context.Context, userID string, limit in
 	if items == nil {
 		items = []model.Post{}
 	}
+	if s.likes != nil && len(items) > 0 {
+		vid := ""
+		if len(viewerID) > 0 {
+			vid = viewerID[0]
+		}
+		ids := make([]string, len(items))
+		for i := range items {
+			ids[i] = items[i].ID
+		}
+		if stats, lErr := s.likes.StatsMany(ctx, ids, vid); lErr == nil {
+			for i := range items {
+				if st, ok := stats[items[i].ID]; ok {
+					items[i].LikeCount = st.Count
+					items[i].LikedByMe = st.LikedByMe
+				}
+			}
+		}
+	}
 	var nextStr *string
 	if next != nil {
 		enc := next.Encode()
@@ -128,8 +216,7 @@ func (s *PostService) CreateComment(ctx context.Context, in model.CreateCommentI
 		return nil, &model.ValidationError{Field: "text", Message: "must be at most 500 characters"}
 	}
 
-	// Verify target post exists before inserting comment.
-	if _, err := s.posts.GetByID(ctx, in.PostID); err != nil {
+	if _, err := s.getBasePost(ctx, in.PostID); err != nil {
 		return nil, err
 	}
 
@@ -177,7 +264,7 @@ func (s *PostService) ListPostComments(ctx context.Context, postID string, limit
 	}
 	limit = min(limit, MaxListLimit)
 
-	if _, err := s.posts.GetByID(ctx, postID); err != nil {
+	if _, err := s.getBasePost(ctx, postID); err != nil {
 		return nil, err
 	}
 

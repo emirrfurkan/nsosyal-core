@@ -5,16 +5,24 @@ import (
 
 	"github.com/emirrfurkan/nsosyal-core/internal/model"
 	"github.com/emirrfurkan/nsosyal-core/internal/repository"
+	"github.com/emirrfurkan/nsosyal-core/internal/repository/redisstore"
 )
 
 // FollowService enforces follow business rules and cursor pagination bounds.
 type FollowService struct {
 	follows repository.FollowRepository
 	users   repository.UserRepository
+	cache   *redisstore.Cache
 }
 
 func NewFollowService(follows repository.FollowRepository, users repository.UserRepository) *FollowService {
 	return &FollowService{follows: follows, users: users}
+}
+
+// WithCache attaches a Redis cache so follower/following counter changes invalidate profiles.
+func (s *FollowService) WithCache(cache *redisstore.Cache) *FollowService {
+	s.cache = cache
+	return s
 }
 
 func (s *FollowService) Follow(ctx context.Context, followerID, followeeID string) (*model.Follow, error) {
@@ -24,7 +32,12 @@ func (s *FollowService) Follow(ctx context.Context, followerID, followeeID strin
 	if followerID == followeeID {
 		return nil, model.ErrSelfFollow
 	}
-	return s.follows.Follow(ctx, followerID, followeeID)
+	f, err := s.follows.Follow(ctx, followerID, followeeID)
+	if err != nil {
+		return nil, err
+	}
+	s.cache.Delete(ctx, redisstore.UserCacheKey(followerID), redisstore.UserCacheKey(followeeID))
+	return f, nil
 }
 
 func (s *FollowService) Unfollow(ctx context.Context, followerID, followeeID string) error {
@@ -34,7 +47,11 @@ func (s *FollowService) Unfollow(ctx context.Context, followerID, followeeID str
 	if followerID == followeeID {
 		return model.ErrSelfFollow
 	}
-	return s.follows.Unfollow(ctx, followerID, followeeID)
+	if err := s.follows.Unfollow(ctx, followerID, followeeID); err != nil {
+		return err
+	}
+	s.cache.Delete(ctx, redisstore.UserCacheKey(followerID), redisstore.UserCacheKey(followeeID))
+	return nil
 }
 
 func (s *FollowService) ListFollowers(ctx context.Context, userID string, limit int, cursorStr string) (*model.FollowPage, error) {
