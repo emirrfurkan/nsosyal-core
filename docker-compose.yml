@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nsosyal}
       POSTGRES_DB: ${POSTGRES_DB:-nsosyal}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -17,7 +17,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # Runs pending migrations once, then exits.
+  # Runs pending PostgreSQL migrations once, then exits.
   migrate:
     image: migrate/migrate:v4.20.1
     command:
@@ -28,6 +28,37 @@ services:
       - ./migrations:/migrations:ro
     depends_on:
       postgres:
+        condition: service_healthy
+    restart: "no"
+
+  couchbase:
+    image: couchbase:community
+    ports:
+      - "8091-8094:8091-8094"
+      - "11210:11210"
+    volumes:
+      - cbdata:/opt/couchbase/var
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8091/ui/index.html || exit 1"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 40
+
+  # Initializes Couchbase cluster, bucket nsosyal, scope app, collections & secondary indexes.
+  couchbase-init:
+    image: couchbase:community
+    entrypoint: ["/bin/bash", "/init/couchbase-init.sh"]
+    environment:
+      COUCHBASE_HOST: couchbase
+      COUCHBASE_USERNAME: ${COUCHBASE_USERNAME:-Administrator}
+      COUCHBASE_PASSWORD: ${COUCHBASE_PASSWORD:-password}
+      COUCHBASE_BUCKET: ${COUCHBASE_BUCKET:-nsosyal}
+      COUCHBASE_SCOPE: ${COUCHBASE_SCOPE:-app}
+    volumes:
+      - ./scripts/couchbase-init.sh:/init/couchbase-init.sh:ro
+    depends_on:
+      couchbase:
         condition: service_healthy
     restart: "no"
 
@@ -43,12 +74,20 @@ services:
       ACCESS_TOKEN_TTL: "${ACCESS_TOKEN_TTL:-15m}"
       REFRESH_TOKEN_TTL: "${REFRESH_TOKEN_TTL:-336h}"
       BCRYPT_COST: "${BCRYPT_COST:-12}"
+      COUCHBASE_CONN_STR: "couchbase://couchbase"
+      COUCHBASE_USERNAME: "${COUCHBASE_USERNAME:-Administrator}"
+      COUCHBASE_PASSWORD: "${COUCHBASE_PASSWORD:-password}"
+      COUCHBASE_BUCKET: "${COUCHBASE_BUCKET:-nsosyal}"
+      COUCHBASE_SCOPE: "${COUCHBASE_SCOPE:-app}"
     ports:
       - "8080:8080"
     depends_on:
       migrate:
         condition: service_completed_successfully
+      couchbase-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
   pgdata:
+  cbdata:

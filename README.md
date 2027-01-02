@@ -4,7 +4,7 @@
 
 Go ile yazılmış, ölçeklenebilir bir sosyal medya backend'i. Kullanıcılar ve takip ilişkileri **PostgreSQL**'de, gönderiler **Couchbase**'te, cache / feed / kuyruk **Redis**'te tutulur.
 
-> Durum: **Faz 3 — Takip sistemi ve PostgreSQL derinliği** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
+> Durum: **Faz 4 — Gönderi ve yorumlar (Couchbase)** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
 
 ## Hızlı başlangıç
 
@@ -36,8 +36,11 @@ flowchart LR
     MW --> H[handler<br/>Gin]
     H --> S[service<br/>iş kuralları & sahiplik]
     S --> R[repository<br/>interface]
-    R --> PG[(PostgreSQL)]
+    R --> PG[(PostgreSQL<br/>users, auth, follows)]
+    R --> CB[(Couchbase<br/>posts, comments)]
 ```
+
+**Neden Polyglot Persistence (PostgreSQL + Couchbase)?** Kullanıcılar, refresh token'lar ve takip+sayaç güncellemeleri ACID transaction ve benzersizlik kısıtları gerektirdiği için PostgreSQL'de; yüksek hacimli, şeması esnek gönderi ve yorum dokümanları ise KV erişimi (`post::<uuid>`) ve yatay ölçeklenebilirlik avantajıyla Couchbase'te tutulur (ayrıntı: [docs/decisions.md](docs/decisions.md)).
 
 - **middleware**: `Authorization: Bearer <jwt>` doğrular (`Authenticate`), rol kontrolü yapar (`RequireRole`).
 - **handler**: HTTP'yi çözer, `validator` etiketleriyle giriş doğrulaması yapar, hataları tek tip formata çevirir. Veritabanına dokunmaz.
@@ -109,6 +112,17 @@ sequenceDiagram
 | GET | `/api/v1/users/{id}/following?limit=&cursor=` | Bearer | Takip edilenler (cursor pagination, tek JOIN) | 200 | 400, 401, 404 |
 
 Performans ölçümleri (100k kullanıcı / 1M takip, `EXPLAIN ANALYZE`, `COUNT(*)` vs sayaç kolonu, N+1 vs `JOIN`) [docs/performance.md](docs/performance.md) dosyasında.
+
+### Gönderi ve Yorum Endpoint'leri (Faz 4 — Couchbase)
+
+| Metot | Yol | Yetki | Açıklama | Başarılı | Hatalar |
+|---|---|---|---|---|---|
+| POST | `/api/v1/posts` | Bearer | Gönderi oluştur (≤280 karakter, otomatik `#hashtag` çıkarma, KV `Insert`) | 201 | 400, 401, 422 |
+| GET | `/api/v1/posts/{id}` | Bearer | Gönderi getir (KV `Get`) | 200 | 401, 404 |
+| DELETE | `/api/v1/posts/{id}` | Sahibi / Admin | Gönderi sil (KV `Remove`) | 204 | 401, 403, 404 |
+| GET | `/api/v1/users/{id}/posts?limit=&cursor=` | Bearer | Kullanıcının gönderileri (SQL++ named params + ikincil indeks) | 200 | 400, 401, 404 |
+| POST | `/api/v1/posts/{id}/comments` | Bearer | Yorum / yanıt (`parentId`) ekle (KV `Insert`) | 201 | 400, 401, 404, 422 |
+| GET | `/api/v1/posts/{id}/comments?limit=&cursor=` | Bearer | Gönderinin yorumları (SQL++ named params + cursor) | 200 | 400, 401, 404 |
 
 ### Örnek Akış
 

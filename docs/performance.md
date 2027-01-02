@@ -94,3 +94,35 @@ Execution Time: 0.161 ms
 | **Tek JOIN** (`follows JOIN users`) | 1 | **1.069 ms** | **~9.2× daha hızlı** |
 
 Gerçek ağ gecikmesinin bulunduğu üretim ortamında (uygulama ↔ DB arası 0.5–1 ms RTT) 101 gidiş-dönüş 50–100 ms+ ek yük yaratırken tek `JOIN` hâlâ ~2 ms civarında kalır.
+
+---
+
+## Faz 4 — Couchbase İkincil İndeks Ölçümü (`SQL++`)
+
+Tekrar üretmek için:
+
+```bash
+COUCHBASE_CONN_STR="couchbase://127.0.0.1" go run ./cmd/cbbench -posts=1500
+```
+
+Sorgu (`GET /api/v1/users/{id}/posts?limit=20`, named parameters):
+
+```sql
+SELECT p.id, p.authorId, p.text, p.hashtags, p.createdAt
+  FROM posts p
+ WHERE p.authorId = $authorId
+ ORDER BY p.createdAt DESC, p.id DESC
+ LIMIT $limit;
+```
+
+İndeks: `CREATE INDEX idx_posts_author_created ON nsosyal.app.posts(authorId, createdAt DESC, id DESC)`
+
+1.500 doküman üzerinde 20 ardışık çalıştırma ortalaması (`QueryScanConsistencyRequestPlus`):
+
+| Durum | Tarama Yöntemi | Ortalama Süre | Kazanç |
+|---|---|---:|---:|
+| **Önce (ikincil indeks yok)** | Primary Scan | **20.448 ms** | — |
+| **Sonra (`idx_posts_author_created`)** | Secondary Index Scan | **3.481 ms** | **~5.9× daha hızlı** |
+
+Koleksiyon büyüdükçe Primary Scan süresi doküman sayısıyla doğrusal artarken ikincil indeks yalnızca ilgili yazarın girdilerini tarayarak sabit/düşük gecikmede kalır.
+
