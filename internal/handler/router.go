@@ -3,12 +3,23 @@ package handler
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/emirrfurkan/nsosyal-core/internal/middleware"
 	"github.com/emirrfurkan/nsosyal-core/internal/model"
+	"github.com/emirrfurkan/nsosyal-core/internal/repository/redisstore"
 )
+
+// RouterOptions configures optional cross-cutting middleware (rate limiting, logout blacklist).
+type RouterOptions struct {
+	Blacklist        middleware.TokenBlacklist
+	Limiter          redisstore.RateLimiter
+	RateLimitGeneral int
+	RateLimitLogin   int
+	RateLimitWindow  time.Duration
+}
 
 // NewRouter wires all routes. Dependencies are injected by the caller.
 func NewRouter(
@@ -18,7 +29,13 @@ func NewRouter(
 	posts *PostHandler,
 	health *HealthHandler,
 	verifier middleware.TokenVerifier,
+	opts ...RouterOptions,
 ) *gin.Engine {
+	var opt RouterOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+
 	r := gin.New()
 	r.Use(gin.Logger(), gin.CustomRecovery(func(c *gin.Context, rec any) {
 		slog.ErrorContext(c.Request.Context(), "panic recovered", "panic", rec, "path", c.FullPath())
@@ -30,15 +47,18 @@ func NewRouter(
 
 	v1 := r.Group("/api/v1")
 
-	// Public authentication routes
+	// Public authentication routes (login has a stricter rate limit)
 	authGroup := v1.Group("/auth")
-	authGroup.POST("/register", authHandler.Register)
-	authGroup.POST("/login", authHandler.Login)
-	authGroup.POST("/refresh", authHandler.Refresh)
+	authGroup.POST("/register", middleware.RateLimit(opt.Limiter, "register", opt.RateLimitGeneral, opt.RateLimitWindow), authHandler.Register)
+	authGroup.POST("/login", middleware.RateLimit(opt.Limiter, "login", opt.RateLimitLogin, opt.RateLimitWindow), authHandler.Login)
+	authGroup.POST("/refresh", middleware.RateLimit(opt.Limiter, "refresh", opt.RateLimitGeneral, opt.RateLimitWindow), authHandler.Refresh)
 	authGroup.POST("/logout", authHandler.Logout)
 
-	// Authenticated routes
-	authed := v1.Group("", middleware.Authenticate(verifier))
+	// Authenticated routes (with JWT logout blacklist + per-user sliding-window rate limit)
+	authed := v1.Group("",
+		middleware.Authenticate(verifier, opt.Blacklist),
+		middleware.RateLimit(opt.Limiter, "api", opt.RateLimitGeneral, opt.RateLimitWindow),
+	)
 	authed.GET("/auth/me", authHandler.Me)
 
 	u := authed.Group("/users")
@@ -61,6 +81,8 @@ func NewRouter(
 		p.POST("", posts.CreatePost)
 		p.GET("/:id", posts.GetPost)
 		p.DELETE("/:id", posts.DeletePost)
+		p.POST("/:id/like", posts.LikePost)
+		p.DELETE("/:id/like", posts.UnlikePost)
 		p.POST("/:id/comments", posts.CreateComment)
 		p.GET("/:id/comments", posts.ListPostComments)
 	}

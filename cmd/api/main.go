@@ -17,6 +17,7 @@ import (
 	"github.com/emirrfurkan/nsosyal-core/internal/config"
 	"github.com/emirrfurkan/nsosyal-core/internal/handler"
 	"github.com/emirrfurkan/nsosyal-core/internal/repository"
+	"github.com/emirrfurkan/nsosyal-core/internal/repository/redisstore"
 	"github.com/emirrfurkan/nsosyal-core/internal/service"
 )
 
@@ -56,18 +57,38 @@ func run() error {
 	}
 	defer func() { _ = cbStore.Close() }()
 
+	rdbClient, err := redisstore.New(ctx, redisstore.Config{
+		Addr:     cfg.RedisAddr,
+		Password: cfg.RedisPassword,
+		DB:       cfg.RedisDB,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rdbClient.Close() }()
+
 	// Manual constructor injection: repository -> service -> handler.
 	userRepo := repository.NewPostgresUserRepository(pool)
 	refreshRepo := repository.NewPostgresRefreshTokenRepository(pool)
 	followRepo := repository.NewPostgresFollowRepository(pool)
 	postRepo := repository.NewCouchbasePostRepository(cbStore)
 	commentRepo := repository.NewCouchbaseCommentRepository(cbStore)
+
+	cache := redisstore.NewCache(rdbClient, redisstore.CacheOptions{
+		Enabled:     cfg.CacheEnabled,
+		TTL:         5 * time.Minute,
+		JitterMax:   30 * time.Second,
+		NegativeTTL: 30 * time.Second,
+	})
+	likeRepo := redisstore.NewLikeRepository(rdbClient)
+	blacklist := redisstore.NewTokenBlacklist(rdbClient)
+	limiter := redisstore.NewSlidingWindowLimiter(rdbClient)
 	tokenMgr := auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 
-	userSvc := service.NewUserService(userRepo, cfg.BcryptCost)
-	authSvc := service.NewAuthService(userRepo, refreshRepo, tokenMgr, cfg.RefreshTokenTTL, cfg.BcryptCost)
-	followSvc := service.NewFollowService(followRepo, userRepo)
-	postSvc := service.NewPostService(postRepo, commentRepo, userRepo)
+	userSvc := service.NewUserService(userRepo, cfg.BcryptCost).WithCache(cache)
+	authSvc := service.NewAuthService(userRepo, refreshRepo, tokenMgr, cfg.RefreshTokenTTL, cfg.BcryptCost).WithBlacklist(blacklist)
+	followSvc := service.NewFollowService(followRepo, userRepo).WithCache(cache)
+	postSvc := service.NewPostService(postRepo, commentRepo, userRepo).WithCache(cache).WithLikes(likeRepo)
 
 	if os.Getenv("GIN_MODE") == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -77,8 +98,15 @@ func run() error {
 		handler.NewAuthHandler(authSvc, userSvc),
 		handler.NewFollowHandler(followSvc),
 		handler.NewPostHandler(postSvc),
-		handler.NewHealthHandler(pool, cbStore),
+		handler.NewHealthHandler(pool, cbStore, rdbClient),
 		tokenMgr,
+		handler.RouterOptions{
+			Blacklist:        blacklist,
+			Limiter:          limiter,
+			RateLimitGeneral: cfg.RateLimitGeneral,
+			RateLimitLogin:   cfg.RateLimitLogin,
+			RateLimitWindow:  cfg.RateLimitWindow,
+		},
 	)
 
 	srv := &http.Server{
@@ -92,7 +120,7 @@ func run() error {
 
 	serverErr := make(chan error, 1)
 	go func() {
-		slog.Info("api listening", "addr", srv.Addr)
+		slog.Info("api listening", "addr", srv.Addr, "cache_enabled", cfg.CacheEnabled)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- err
 		}

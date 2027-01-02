@@ -45,6 +45,11 @@ func TestLoad(t *testing.T) {
 				CouchbasePassword: "password",
 				CouchbaseBucket:   "nsosyal",
 				CouchbaseScope:    "app",
+				RedisAddr:         "localhost:6379",
+				CacheEnabled:      true,
+				RateLimitGeneral:  120,
+				RateLimitLogin:    10,
+				RateLimitWindow:   time.Minute,
 			},
 		},
 		{
@@ -71,6 +76,11 @@ func TestLoad(t *testing.T) {
 				CouchbasePassword: "password",
 				CouchbaseBucket:   "nsosyal",
 				CouchbaseScope:    "app",
+				RedisAddr:         "localhost:6379",
+				CacheEnabled:      true,
+				RateLimitGeneral:  120,
+				RateLimitLogin:    10,
+				RateLimitWindow:   time.Minute,
 			},
 		},
 		{

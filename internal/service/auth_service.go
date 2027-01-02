@@ -13,11 +13,17 @@ import (
 	"github.com/emirrfurkan/nsosyal-core/internal/repository"
 )
 
+// TokenBlacklist revokes JWT IDs until their original expiry.
+type TokenBlacklist interface {
+	Revoke(ctx context.Context, jti string, ttl time.Duration) error
+}
+
 // AuthService orchestrates registration, login, token refresh rotation, and logout.
 type AuthService struct {
 	users      repository.UserRepository
 	tokens     repository.RefreshTokenRepository
 	jwt        *auth.TokenManager
+	blacklist  TokenBlacklist
 	refreshTTL time.Duration
 	bcryptCost int
 	dummyHash  string
@@ -48,6 +54,12 @@ func NewAuthService(
 // WithClock overrides the clock used for expiry checks (intended for tests).
 func (s *AuthService) WithClock(now func() time.Time) *AuthService {
 	s.now = now
+	return s
+}
+
+// WithBlacklist attaches a Redis JWT blacklist invoked on Logout.
+func (s *AuthService) WithBlacklist(bl TokenBlacklist) *AuthService {
+	s.blacklist = bl
 	return s
 }
 
@@ -151,11 +163,23 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*mod
 	return s.issueTokenPair(ctx, u, rt.ID)
 }
 
-func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string) error {
+func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string, accessToken ...string) error {
 	rawRefreshToken = strings.TrimSpace(rawRefreshToken)
 	if rawRefreshToken == "" {
 		return &model.ValidationError{Field: "refresh_token", Message: "refresh_token is required"}
 	}
+
+	// If an access token was also supplied, blacklist its jti for its remaining lifetime.
+	if s.blacklist != nil && len(accessToken) > 0 && accessToken[0] != "" {
+		if claims, err := s.jwt.ParseAccessToken(accessToken[0]); err == nil {
+			if rem := claims.ExpiresAt.Sub(s.now().UTC()); rem > 0 {
+				if blErr := s.blacklist.Revoke(ctx, claims.JTI, rem); blErr != nil {
+					slog.WarnContext(ctx, "failed to blacklist access token on logout", "jti", claims.JTI, "err", blErr)
+				}
+			}
+		}
+	}
+
 	hash := auth.HashRefreshToken(rawRefreshToken)
 	rt, err := s.tokens.GetByHash(ctx, hash)
 	if errors.Is(err, model.ErrNotFound) {

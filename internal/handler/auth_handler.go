@@ -15,7 +15,7 @@ type AuthService interface {
 	Register(ctx context.Context, in model.RegisterInput) (*model.User, error)
 	Login(ctx context.Context, in model.LoginInput) (*model.AuthTokens, error)
 	Refresh(ctx context.Context, rawRefreshToken string) (*model.AuthTokens, error)
-	Logout(ctx context.Context, rawRefreshToken string) error
+	Logout(ctx context.Context, rawRefreshToken string, accessToken ...string) error
 }
 
 type AuthHandler struct {
@@ -100,7 +100,8 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		handleBindError(c, err)
 		return
 	}
-	if err := h.auth.Logout(c.Request.Context(), req.RefreshToken); err != nil {
+	accessTok, _ := middleware.ExtractBearerToken(c.GetHeader("Authorization"))
+	if err := h.auth.Logout(c.Request.Context(), req.RefreshToken, accessTok); err != nil {
 		handleError(c, err)
 		return
 	}
