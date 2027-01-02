@@ -20,25 +20,35 @@ const (
 
 // Config holds runtime configuration read from environment variables.
 type Config struct {
-	Port            string
-	DatabaseURL     string
-	ShutdownTimeout time.Duration
-	JWTSecret       string
-	AccessTokenTTL  time.Duration
-	RefreshTokenTTL time.Duration
-	BcryptCost      int
+	Port              string
+	DatabaseURL       string
+	ShutdownTimeout   time.Duration
+	JWTSecret         string
+	AccessTokenTTL    time.Duration
+	RefreshTokenTTL   time.Duration
+	BcryptCost        int
+	CouchbaseConnStr  string
+	CouchbaseUsername string
+	CouchbasePassword string
+	CouchbaseBucket   string
+	CouchbaseScope    string
 }
 
 // Load reads configuration from the environment and applies defaults.
 func Load() (*Config, error) {
 	cfg := &Config{
-		Port:            getEnv("PORT", "8080"),
-		DatabaseURL:     os.Getenv("DATABASE_URL"),
-		ShutdownTimeout: 10 * time.Second,
-		JWTSecret:       os.Getenv("JWT_SECRET"),
-		AccessTokenTTL:  defaultAccessTTL,
-		RefreshTokenTTL: defaultRefreshTTL,
-		BcryptCost:      defaultBcryptCost,
+		Port:              getEnv("PORT", "8080"),
+		DatabaseURL:       os.Getenv("DATABASE_URL"),
+		ShutdownTimeout:   10 * time.Second,
+		JWTSecret:         os.Getenv("JWT_SECRET"),
+		AccessTokenTTL:    defaultAccessTTL,
+		RefreshTokenTTL:   defaultRefreshTTL,
+		BcryptCost:        defaultBcryptCost,
+		CouchbaseConnStr:  getEnv("COUCHBASE_CONN_STR", "couchbase://localhost"),
+		CouchbaseUsername: getEnv("COUCHBASE_USERNAME", "Administrator"),
+		CouchbasePassword: getEnv("COUCHBASE_PASSWORD", "password"),
+		CouchbaseBucket:   getEnv("COUCHBASE_BUCKET", "nsosyal"),
+		CouchbaseScope:    getEnv("COUCHBASE_SCOPE", "app"),
 	}
 
 	if v := os.Getenv("SHUTDOWN_TIMEOUT"); v != "" {

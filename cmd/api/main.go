@@ -44,15 +44,30 @@ func run() error {
 	}
 	defer pool.Close()
 
+	cbStore, err := repository.NewCouchbaseStore(ctx, repository.CouchbaseConfig{
+		ConnStr:  cfg.CouchbaseConnStr,
+		Username: cfg.CouchbaseUsername,
+		Password: cfg.CouchbasePassword,
+		Bucket:   cfg.CouchbaseBucket,
+		Scope:    cfg.CouchbaseScope,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = cbStore.Close() }()
+
 	// Manual constructor injection: repository -> service -> handler.
 	userRepo := repository.NewPostgresUserRepository(pool)
 	refreshRepo := repository.NewPostgresRefreshTokenRepository(pool)
 	followRepo := repository.NewPostgresFollowRepository(pool)
+	postRepo := repository.NewCouchbasePostRepository(cbStore)
+	commentRepo := repository.NewCouchbaseCommentRepository(cbStore)
 	tokenMgr := auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 
 	userSvc := service.NewUserService(userRepo, cfg.BcryptCost)
 	authSvc := service.NewAuthService(userRepo, refreshRepo, tokenMgr, cfg.RefreshTokenTTL, cfg.BcryptCost)
 	followSvc := service.NewFollowService(followRepo, userRepo)
+	postSvc := service.NewPostService(postRepo, commentRepo, userRepo)
 
 	if os.Getenv("GIN_MODE") == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -61,7 +76,8 @@ func run() error {
 		handler.NewUserHandler(userSvc),
 		handler.NewAuthHandler(authSvc, userSvc),
 		handler.NewFollowHandler(followSvc),
-		handler.NewHealthHandler(pool),
+		handler.NewPostHandler(postSvc),
+		handler.NewHealthHandler(pool, cbStore),
 		tokenMgr,
 	)
 

@@ -15,6 +15,7 @@ func NewRouter(
 	users *UserHandler,
 	authHandler *AuthHandler,
 	follows *FollowHandler,
+	posts *PostHandler,
 	health *HealthHandler,
 	verifier middleware.TokenVerifier,
 ) *gin.Engine {
@@ -52,6 +53,16 @@ func NewRouter(
 		u.DELETE("/:id/follow", follows.Unfollow)
 		u.GET("/:id/followers", follows.Followers)
 		u.GET("/:id/following", follows.Following)
+	}
+
+	if posts != nil {
+		u.GET("/:id/posts", posts.ListUserPosts)
+		p := authed.Group("/posts")
+		p.POST("", posts.CreatePost)
+		p.GET("/:id", posts.GetPost)
+		p.DELETE("/:id", posts.DeletePost)
+		p.POST("/:id/comments", posts.CreateComment)
+		p.GET("/:id/comments", posts.ListPostComments)
 	}
 
 	r.NoRoute(func(c *gin.Context) {

@@ -48,4 +48,13 @@ Her karar: bağlam → seçenekler → karar → sonuç.
 
 **Neden:** Profil okuma yazmadan çok daha sıktır; sayaç kolonları profil sorgusuyla ekstra gidiş-dönüş olmadan $O(1)$ maliyetle döner (`docs/performance.md` ölçümleri). `INSERT INTO follows` ve iki `users` satırının güncellenmesi tek transaction içindedir; iki kullanıcının aynı anda birbirini takip etmesi durumunda deadlock oluşmaması için kullanıcı satırları `SELECT id FROM users WHERE id IN ($1, $2) ORDER BY id FOR UPDATE` ile deterministik sırada kilitlenir.
 
+## 007 — Gönderi ve Yorumlar Neden Couchbase'te, Kullanıcı/Takip Neden PostgreSQL'de? (Faz 4)
+
+**Bağlam:** Sistem hem katı ilişkisel bütünlük gerektiren kullanıcı/auth/takip verilerini hem de yüksek hacimli, şeması zamanla genişleyecek gönderi/yorum dokümanlarını barındırıyor.
+
+**Karar:** Kullanıcılar, refresh token'lar ve takip ilişkileri **PostgreSQL**'de; gönderiler (`post::<uuid>`) ve yorumlar (`comment::<uuid>`) **Couchbase**'te tutulur.
+
+**Neden (mülakat özeti):** Kullanıcı kayıtları, benzersiz `username`/`email` kısıtları, refresh token rotation ve takip+sayaç güncellemeleri çok-satırlı ACID transaction ve yabancı anahtar bütünlüğü ister; PostgreSQL burada en güçlü ve güvenli seçimdir. Buna karşılık gönderiler ve yorumlar çoğunlukla kendi kimliğiyle (`post::<uuid>`) tekil veya toplu (feed multi-get) okunan, içine `hashtags[]` veya ileride medya/eklenti alanları şema migration'ı olmadan eklenebilen bağımsız JSON dokümanlarıdır. Couchbase, bellek-öncelikli KV motoruyla tekil/toplu `Get` işlemlerini milisaniye altında sunarken, aynı veri üzerinde ikincil indeks + SQL++ ile yazarın gönderilerini veya gönderinin yorumlarını cursor ile sorgulamaya izin verir. Ayrıca gönderi hacmi büyüdüğünde Couchbase'i düğüm ekleyerek yatayda (sharding/vBucket) ölçeklemek ilişkisel bir tabloyu parçalamaktan çok daha kolaydır. Böylece her veritabanı kendi en güçlü olduğu iş yükünü (polyglot persistence) üstlenir.
+
+
 
