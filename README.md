@@ -4,7 +4,7 @@
 
 Go ile yazılmış, ölçeklenebilir bir sosyal medya backend'i. Kullanıcılar ve takip ilişkileri **PostgreSQL**'de, gönderiler **Couchbase**'te, cache / feed / kuyruk **Redis**'te tutulur.
 
-> Durum: **Faz 5 — Redis (cache, beğeni, rate limit, logout kara listesi)** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
+> Durum: **Faz 6 — Feed ve cursor pagination** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
 
 ## Hızlı başlangıç
 
@@ -126,6 +126,12 @@ Performans ölçümleri (100k kullanıcı / 1M takip, `EXPLAIN ANALYZE`, `COUNT(
 | GET | `/api/v1/users/{id}/posts?limit=&cursor=` | Bearer | Kullanıcının gönderileri (SQL++ named params + ikincil indeks) | 200 | 400, 401, 404 |
 | POST | `/api/v1/posts/{id}/comments` | Bearer | Yorum / yanıt (`parentId`) ekle (KV `Insert`) | 201 | 400, 401, 404, 422 |
 | GET | `/api/v1/posts/{id}/comments?limit=&cursor=` | Bearer | Gönderinin yorumları (SQL++ named params + cursor) | 200 | 400, 401, 404 |
+
+### Feed Endpoint'i (Faz 6 — Fan-out on Write + Cursor)
+
+| Metot | Yol | Yetki | Açıklama | Başarılı | Hatalar |
+|---|---|---|---|---|---|
+| GET | `/api/v1/feed?limit=20&cursor=...` | Bearer | Kişisel akış (Redis ZSET `feed:{userId}`, max 800, `score:postId` cursor, Couchbase toplu KV okuma, boş feed'de pull fallback) | 200 | 400, 401 |
 
 ### Örnek Akış
 

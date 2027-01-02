@@ -81,6 +81,7 @@ func run() error {
 		NegativeTTL: 30 * time.Second,
 	})
 	likeRepo := redisstore.NewLikeRepository(rdbClient)
+	feedRepo := redisstore.NewFeedRepository(rdbClient)
 	blacklist := redisstore.NewTokenBlacklist(rdbClient)
 	limiter := redisstore.NewSlidingWindowLimiter(rdbClient)
 	tokenMgr := auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL)
@@ -88,7 +89,8 @@ func run() error {
 	userSvc := service.NewUserService(userRepo, cfg.BcryptCost).WithCache(cache)
 	authSvc := service.NewAuthService(userRepo, refreshRepo, tokenMgr, cfg.RefreshTokenTTL, cfg.BcryptCost).WithBlacklist(blacklist)
 	followSvc := service.NewFollowService(followRepo, userRepo).WithCache(cache)
-	postSvc := service.NewPostService(postRepo, commentRepo, userRepo).WithCache(cache).WithLikes(likeRepo)
+	feedSvc := service.NewFeedService(feedRepo, followRepo, postRepo, likeRepo)
+	postSvc := service.NewPostService(postRepo, commentRepo, userRepo).WithCache(cache).WithLikes(likeRepo).WithPublisher(feedSvc)
 
 	if os.Getenv("GIN_MODE") == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -101,6 +103,7 @@ func run() error {
 		handler.NewHealthHandler(pool, cbStore, rdbClient),
 		tokenMgr,
 		handler.RouterOptions{
+			Feed:             handler.NewFeedHandler(feedSvc),
 			Blacklist:        blacklist,
 			Limiter:          limiter,
 			RateLimitGeneral: cfg.RateLimitGeneral,

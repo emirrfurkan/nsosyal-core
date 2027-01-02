@@ -98,6 +98,18 @@ func (r *MemoryFollowRepository) ListFollowerIDs(_ context.Context, userID strin
 	return ids, next, nil
 }
 
+func (r *MemoryFollowRepository) ListFollowingIDs(_ context.Context, userID string, limit int, cursor *model.FollowCursor) ([]string, *model.FollowCursor, error) {
+	users, next, err := r.listUsers(false, userID, limit, cursor)
+	if err != nil {
+		return nil, nil, err
+	}
+	ids := make([]string, len(users))
+	for i, u := range users {
+		ids[i] = u.ID
+	}
+	return ids, next, nil
+}
+
 func (r *MemoryFollowRepository) listUsers(followers bool, userID string, limit int, cursor *model.FollowCursor) ([]model.User, *model.FollowCursor, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
