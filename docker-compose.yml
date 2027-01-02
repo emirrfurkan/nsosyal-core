@@ -76,10 +76,10 @@ services:
       retries: 10
 
   api:
+    image: nsosyal-core:latest
     build:
       context: .
-      args:
-        TARGET: api
+    entrypoint: ["/api"]
     environment:
       PORT: "8080"
       DATABASE_URL: "postgres://${POSTGRES_USER:-nsosyal}:${POSTGRES_PASSWORD:-nsosyal}@postgres:5432/${POSTGRES_DB:-nsosyal}?sslmode=disable"
@@ -104,6 +104,26 @@ services:
       migrate:
         condition: service_completed_successfully
       couchbase-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Asynchronous Redis Streams consumer (same image as api, different entrypoint).
+  worker:
+    image: nsosyal-core:latest
+    build:
+      context: .
+    entrypoint: ["/worker"]
+    environment:
+      DATABASE_URL: "postgres://${POSTGRES_USER:-nsosyal}:${POSTGRES_PASSWORD:-nsosyal}@postgres:5432/${POSTGRES_DB:-nsosyal}?sslmode=disable"
+      REDIS_ADDR: "redis:6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      WORKER_CONCURRENCY: "${WORKER_CONCURRENCY:-4}"
+      WORKER_CLAIM_IDLE: "${WORKER_CLAIM_IDLE:-60s}"
+      WORKER_CLAIM_INTERVAL: "${WORKER_CLAIM_INTERVAL:-15s}"
+    depends_on:
+      migrate:
         condition: service_completed_successfully
       redis:
         condition: service_healthy

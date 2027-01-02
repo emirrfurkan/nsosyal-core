@@ -77,6 +77,20 @@ Her karar: bağlam → seçenekler → karar → sonuç.
 
 **Karar:** Bu projede **fan-out on write** + boş/kayıp feed için **pull geri dönüşü** (fallback) uygulandı. Çok takipçili hesaplarda senkron fan-out'un API yanıt süresini uzatma sorunu Faz 7'de Redis Streams + asenkron worker ile çözülecek; milyonlarca takipçili gerçek üretim ölçeğinde ise yukarıdaki hibrit eşik yaklaşımına geçilebilir.
 
+## 010 — Asenkron Kuyruk Seçimi: Redis Streams vs Kafka / RabbitMQ (Faz 7)
+
+**Bağlam:** `POST /api/v1/posts` isteği içinde binlerce takipçinin feed'ini güncellemek API yanıt süresini uzatır; fan-out ve trend hashtag hesaplaması asenkron bir worker'a ayrılmalıdır.
+
+**Seçenekler:**
+1. **Apache Kafka:** Yüksek throughput, uzun saklama ve replay için endüstri standardı ancak ek ZooKeeper/KRaft + broker kurulum ve RAM maliyeti yüksek.
+2. **RabbitMQ:** Esnek routing ama ayrı bir servis ve bellek yükü ekler.
+3. **Redis Streams (`XADD` / `XREADGROUP` / `XAUTOCLAIM`):** Hâlihazırda yığında bulunan Redis üzerinde kalıcı (AOF) mesaj akışı, consumer group, pending list (PEL), retry ve dead-letter desteği sunar.
+
+**Karar:** Redis Streams (`stream:post_created`, `feed-workers` consumer group, 5 deneme sonrası `stream:dead_letter`).
+
+**Neden:** Yeni bir altyapı bileşeni eklemeden API yazma süresini milisaniyelere indirir, `XAUTOCLAIM` ile çöken worker'ın yarıda bıraktığı mesajları geri alır ve `SETNX processed:{msgId}` ile at-least-once teslimatta bile trend sayaçlarının çift sayılmasını engeller. Trafik tek Redis düğümünü aşarsa `PostPublisher` arayüzü sayesinde Kafka'ya geçiş yalnızca yeni bir adapter yazmakla sınırlıdır.
+
+
 
 
 

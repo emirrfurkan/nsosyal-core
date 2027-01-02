@@ -15,6 +15,7 @@ import (
 // RouterOptions configures optional cross-cutting middleware and handlers.
 type RouterOptions struct {
 	Feed             *FeedHandler
+	Trending         *TrendingHandler
 	Blacklist        middleware.TokenBlacklist
 	Limiter          redisstore.RateLimiter
 	RateLimitGeneral int
@@ -90,6 +91,10 @@ func NewRouter(
 
 	if opt.Feed != nil {
 		authed.GET("/feed", opt.Feed.GetFeed)
+	}
+
+	if opt.Trending != nil {
+		authed.GET("/trending", opt.Trending.GetTrending)
 	}
 
 	r.NoRoute(func(c *gin.Context) {
