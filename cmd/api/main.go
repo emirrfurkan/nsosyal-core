@@ -16,6 +16,7 @@ import (
 	"github.com/emirrfurkan/nsosyal-core/internal/auth"
 	"github.com/emirrfurkan/nsosyal-core/internal/config"
 	"github.com/emirrfurkan/nsosyal-core/internal/handler"
+	"github.com/emirrfurkan/nsosyal-core/internal/queue"
 	"github.com/emirrfurkan/nsosyal-core/internal/repository"
 	"github.com/emirrfurkan/nsosyal-core/internal/repository/redisstore"
 	"github.com/emirrfurkan/nsosyal-core/internal/service"
@@ -82,15 +83,17 @@ func run() error {
 	})
 	likeRepo := redisstore.NewLikeRepository(rdbClient)
 	feedRepo := redisstore.NewFeedRepository(rdbClient)
+	trendingRepo := redisstore.NewTrendingRepository(rdbClient)
 	blacklist := redisstore.NewTokenBlacklist(rdbClient)
 	limiter := redisstore.NewSlidingWindowLimiter(rdbClient)
+	producer := queue.NewProducer(rdbClient.Raw())
 	tokenMgr := auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 
 	userSvc := service.NewUserService(userRepo, cfg.BcryptCost).WithCache(cache)
 	authSvc := service.NewAuthService(userRepo, refreshRepo, tokenMgr, cfg.RefreshTokenTTL, cfg.BcryptCost).WithBlacklist(blacklist)
 	followSvc := service.NewFollowService(followRepo, userRepo).WithCache(cache)
 	feedSvc := service.NewFeedService(feedRepo, followRepo, postRepo, likeRepo)
-	postSvc := service.NewPostService(postRepo, commentRepo, userRepo).WithCache(cache).WithLikes(likeRepo).WithPublisher(feedSvc)
+	postSvc := service.NewPostService(postRepo, commentRepo, userRepo).WithCache(cache).WithLikes(likeRepo).WithPublisher(producer)
 
 	if os.Getenv("GIN_MODE") == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -104,6 +107,7 @@ func run() error {
 		tokenMgr,
 		handler.RouterOptions{
 			Feed:             handler.NewFeedHandler(feedSvc),
+			Trending:         handler.NewTrendingHandler(trendingRepo),
 			Blacklist:        blacklist,
 			Limiter:          limiter,
 			RateLimitGeneral: cfg.RateLimitGeneral,

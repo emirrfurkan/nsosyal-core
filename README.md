@@ -4,7 +4,7 @@
 
 Go ile yazılmış, ölçeklenebilir bir sosyal medya backend'i. Kullanıcılar ve takip ilişkileri **PostgreSQL**'de, gönderiler **Couchbase**'te, cache / feed / kuyruk **Redis**'te tutulur.
 
-> Durum: **Faz 6 — Feed ve cursor pagination** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
+> Durum: **Faz 7 — Asenkron kuyruk (Redis Streams), worker ve trend etiketler** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
 
 ## Hızlı başlangıç
 
@@ -35,10 +35,13 @@ flowchart LR
     C[İstemci] -->|HTTP/JSON| MW[middleware<br/>JWT Auth + Kara Liste + Rate Limit]
     MW --> H[handler<br/>Gin]
     H --> S[service<br/>cache-aside + singleflight]
-    S --> RD[(Redis<br/>cache, likes, rl, bl)]
+    S --> RD[(Redis<br/>cache, likes, feed, streams, trending)]
     S --> R[repository<br/>interface]
     R --> PG[(PostgreSQL<br/>users, auth, follows)]
     R --> CB[(Couchbase<br/>posts, comments)]
+    RD -->|XREADGROUP / XAUTOCLAIM| W[cmd/worker<br/>N goroutine fan-out & trending]
+    W --> PG
+    W --> RD
 ```
 
 **Neden Polyglot Persistence (PostgreSQL + Couchbase)?** Kullanıcılar, refresh token'lar ve takip+sayaç güncellemeleri ACID transaction ve benzersizlik kısıtları gerektirdiği için PostgreSQL'de; yüksek hacimli, şeması esnek gönderi ve yorum dokümanları ise KV erişimi (`post::<uuid>`) ve yatay ölçeklenebilirlik avantajıyla Couchbase'te tutulur (ayrıntı: [docs/decisions.md](docs/decisions.md)).
@@ -127,11 +130,12 @@ Performans ölçümleri (100k kullanıcı / 1M takip, `EXPLAIN ANALYZE`, `COUNT(
 | POST | `/api/v1/posts/{id}/comments` | Bearer | Yorum / yanıt (`parentId`) ekle (KV `Insert`) | 201 | 400, 401, 404, 422 |
 | GET | `/api/v1/posts/{id}/comments?limit=&cursor=` | Bearer | Gönderinin yorumları (SQL++ named params + cursor) | 200 | 400, 401, 404 |
 
-### Feed Endpoint'i (Faz 6 — Fan-out on Write + Cursor)
+### Feed ve Trend Endpoint'leri (Faz 6–7 — Fan-out Worker + Trending)
 
 | Metot | Yol | Yetki | Açıklama | Başarılı | Hatalar |
 |---|---|---|---|---|---|
 | GET | `/api/v1/feed?limit=20&cursor=...` | Bearer | Kişisel akış (Redis ZSET `feed:{userId}`, max 800, `score:postId` cursor, Couchbase toplu KV okuma, boş feed'de pull fallback) | 200 | 400, 401 |
+| GET | `/api/v1/trending?window=24h` | Bearer | En popüler 10 hashtag (`1h`/`6h`/`12h`/`24h`/`48h`, saatlik ZSET `ZUNIONSTORE`, 60 sn cache) | 200 | 400, 401 |
 
 ### Örnek Akış
 
