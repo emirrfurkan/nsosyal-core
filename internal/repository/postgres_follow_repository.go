@@ -266,6 +266,67 @@ func (r *PostgresFollowRepository) ListFollowerIDs(ctx context.Context, userID s
 	return ids, next, nil
 }
 
+// ListFollowingIDs returns a cursor-paginated batch of followed user IDs (used for pull-fallback feed rebuild).
+func (r *PostgresFollowRepository) ListFollowingIDs(ctx context.Context, userID string, limit int, cursor *model.FollowCursor) ([]string, *model.FollowCursor, error) {
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	fetch := limit + 1
+	if cursor == nil {
+		rows, err = r.db.Query(ctx, `
+			SELECT followee_id, created_at
+			  FROM follows
+			 WHERE follower_id = $1
+			 ORDER BY created_at DESC, followee_id DESC
+			 LIMIT $2`, userID, fetch)
+	} else {
+		rows, err = r.db.Query(ctx, `
+			SELECT followee_id, created_at
+			  FROM follows
+			 WHERE follower_id = $1
+			   AND (created_at, followee_id) < ($2, $3)
+			 ORDER BY created_at DESC, followee_id DESC
+			 LIMIT $4`, userID, cursor.CreatedAt, cursor.UserID, fetch)
+	}
+	if err != nil {
+		return nil, nil, mapError(err)
+	}
+	defer rows.Close()
+
+	ids := make([]string, 0, limit)
+	var lastCreatedAt time.Time
+	hasMore := false
+
+	for rows.Next() {
+		var (
+			id          string
+			followAdded time.Time
+		)
+		if err := rows.Scan(&id, &followAdded); err != nil {
+			return nil, nil, mapError(err)
+		}
+		if len(ids) == limit {
+			hasMore = true
+			break
+		}
+		ids = append(ids, id)
+		lastCreatedAt = followAdded
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, mapError(err)
+	}
+
+	var next *model.FollowCursor
+	if hasMore && len(ids) > 0 {
+		next = &model.FollowCursor{
+			CreatedAt: lastCreatedAt,
+			UserID:    ids[len(ids)-1],
+		}
+	}
+	return ids, next, nil
+}
+
 func lockUsersOrdered(ctx context.Context, tx pgx.Tx, a, b string) error {
 	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`, a, b)
 	if err != nil {

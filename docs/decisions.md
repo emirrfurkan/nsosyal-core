@@ -66,6 +66,18 @@ Her karar: bağlam → seçenekler → karar → sonuç.
 - **Rate Limit:** Sabit pencere sınır patlamalarını (boundary burst) önlemek için atomik Lua script'li ZSET sliding window (`rl:{userId|IP}:{rota}`) kullanılır; login rotasına daha sıkı limit uygulanır.
 - **Logout Kara Listesi:** Çıkışta access token'ın `jti`'si kalan ömrü kadar TTL ile `bl:{jti}` olarak Redis'e yazılır ve auth middleware her istekte kontrol eder.
 
+## 009 — Feed Mimarisi: Fan-out on Write vs Fan-out on Read ve Hibrit Çözüm (Faz 6)
+
+**Bağlam:** Sosyal medyada ana akış (`GET /api/v1/feed`) okuma/yazma oranı ~100:1 olan en yoğun endpoint'tir; gecikmenin milisaniyeler içinde kalması gerekir.
+
+**Seçenekler:**
+1. **Fan-out on read (pull):** Kullanıcı feed'i her açtığında takip ettiği tüm hesapların gönderileri birleştirilip sıralanır. Yazma ucuzdur ama okuma takip edilen sayısıyla ($O(k \log n)$) büyür ve pahalıdır.
+2. **Fan-out on write (push):** Gönderi atıldığında takipçilerin Redis ZSET (`feed:{userId}`, en fazla 800 öğe) kutusuna `postId` + zaman damgası (ms) yazılır; okuma yalnızca bir `ZREVRANGEBYSCORE` + Couchbase toplu `GetByIDs` olur ($O(1)$ okuma).
+3. **Hibrit (celebrity eşiği):** Normal kullanıcılar (<10k takipçi) fan-out on write ile dağıtılır; çok takipçili (celebrity) hesapların gönderileri milyonlarca ZSET'e yazılmaz, okuma anında (pull) kullanıcının ZSET akışıyla birleştirilir.
+
+**Karar:** Bu projede **fan-out on write** + boş/kayıp feed için **pull geri dönüşü** (fallback) uygulandı. Çok takipçili hesaplarda senkron fan-out'un API yanıt süresini uzatma sorunu Faz 7'de Redis Streams + asenkron worker ile çözülecek; milyonlarca takipçili gerçek üretim ölçeğinde ise yukarıdaki hibrit eşik yaklaşımına geçilebilir.
+
+
 
 
 

@@ -12,8 +12,9 @@ import (
 	"github.com/emirrfurkan/nsosyal-core/internal/repository/redisstore"
 )
 
-// RouterOptions configures optional cross-cutting middleware (rate limiting, logout blacklist).
+// RouterOptions configures optional cross-cutting middleware and handlers.
 type RouterOptions struct {
+	Feed             *FeedHandler
 	Blacklist        middleware.TokenBlacklist
 	Limiter          redisstore.RateLimiter
 	RateLimitGeneral int
@@ -85,6 +86,10 @@ func NewRouter(
 		p.DELETE("/:id/like", posts.UnlikePost)
 		p.POST("/:id/comments", posts.CreateComment)
 		p.GET("/:id/comments", posts.ListPostComments)
+	}
+
+	if opt.Feed != nil {
+		authed.GET("/feed", opt.Feed.GetFeed)
 	}
 
 	r.NoRoute(func(c *gin.Context) {

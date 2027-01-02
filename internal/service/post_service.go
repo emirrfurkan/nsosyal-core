@@ -23,14 +23,21 @@ type LikeStore interface {
 	Delete(ctx context.Context, postID string) error
 }
 
+// PostPublisher notifies downstream consumers (synchronous fan-out in Faz 6,
+// Redis Streams producer in Faz 7) whenever a post is created.
+type PostPublisher interface {
+	PublishPostCreated(ctx context.Context, post *model.Post) error
+}
+
 // PostService manages post and comment creation, ownership checks, caching, likes, and cursor listing.
 type PostService struct {
-	posts    repository.PostRepository
-	comments repository.CommentRepository
-	users    repository.UserRepository
-	cache    *redisstore.Cache
-	likes    LikeStore
-	now      func() time.Time
+	posts     repository.PostRepository
+	comments  repository.CommentRepository
+	users     repository.UserRepository
+	cache     *redisstore.Cache
+	likes     LikeStore
+	publisher PostPublisher
+	now       func() time.Time
 }
 
 func NewPostService(
@@ -61,6 +68,11 @@ func (s *PostService) WithLikes(likes LikeStore) *PostService {
 	return s
 }
 
+func (s *PostService) WithPublisher(pub PostPublisher) *PostService {
+	s.publisher = pub
+	return s
+}
+
 func (s *PostService) CreatePost(ctx context.Context, in model.CreatePostInput) (*model.Post, error) {
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
@@ -76,7 +88,16 @@ func (s *PostService) CreatePost(ctx context.Context, in model.CreatePostInput) 
 		Hashtags:  model.ExtractHashtags(text),
 		CreatedAt: s.now().UTC().Truncate(time.Microsecond),
 	}
-	return s.posts.Create(ctx, p)
+	created, err := s.posts.Create(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	if s.publisher != nil {
+		if pubErr := s.publisher.PublishPostCreated(ctx, created); pubErr != nil {
+			slog.WarnContext(ctx, "post created publish failed", "post_id", created.ID, "err", pubErr)
+		}
+	}
+	return created, nil
 }
 
 func (s *PostService) getBasePost(ctx context.Context, id string) (*model.Post, error) {

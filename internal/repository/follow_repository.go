@@ -13,4 +13,5 @@ type FollowRepository interface {
 	ListFollowers(ctx context.Context, userID string, limit int, cursor *model.FollowCursor) ([]model.User, *model.FollowCursor, error)
 	ListFollowing(ctx context.Context, userID string, limit int, cursor *model.FollowCursor) ([]model.User, *model.FollowCursor, error)
 	ListFollowerIDs(ctx context.Context, userID string, limit int, cursor *model.FollowCursor) ([]string, *model.FollowCursor, error)
+	ListFollowingIDs(ctx context.Context, userID string, limit int, cursor *model.FollowCursor) ([]string, *model.FollowCursor, error)
 }
