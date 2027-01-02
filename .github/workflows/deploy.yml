@@ -1,0 +1,40 @@
+name: Deploy (Optional SSH)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # Runs only after DEPLOY_HOST secret is configured in repository settings.
+    if: ${{ vars.ENABLE_AUTO_DEPLOY == 'true' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - name: Check deploy secrets
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ]; then
+            echo "DEPLOY_HOST secret not set; skipping SSH deploy."
+            exit 0
+          fi
+          echo "READY=true" >> "$GITHUB_ENV"
+
+      - name: Deploy over SSH
+        if: env.READY == 'true'
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          install -m 600 /dev/null ~/.ssh_deploy_key
+          printf '%s\n' "$SSH_KEY" > ~/.ssh_deploy_key
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh_deploy_key \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "cd ${DEPLOY_PATH:-~/nsosyal-core} && git pull --ff-only origin main && docker compose -f docker-compose.prod.yml up -d --build"
+          rm -f ~/.ssh_deploy_key

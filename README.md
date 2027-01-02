@@ -4,7 +4,7 @@
 
 Go ile yazılmış, ölçeklenebilir bir sosyal medya backend'i. Kullanıcılar ve takip ilişkileri **PostgreSQL**'de, gönderiler **Couchbase**'te, cache / feed / kuyruk **Redis**'te tutulur.
 
-> Durum: **Faz 8 — Dokümantasyon (Swagger/Postman), E2E entegrasyon testleri, gözlemlenebilirlik (`slog` + `X-Request-ID`) ve `k6` yük testi** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
+> Durum: **Faz 0–9 (v1.0.0)** — Çekirdek mimari, auth, takip, Couchbase, Redis, feed, Streams worker, Swagger/Postman, CI/CD, `k6` yük testi ve üretim deploy paketi tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
 
 ## Hızlı başlangıç
 
@@ -224,6 +224,14 @@ Veritabanı & indeks ölçümleri ([`docs/performance.md`](docs/performance.md))
 - **PostgreSQL 1M takip:** `Parallel Seq Scan` (24,34 ms) → `Index Only Scan` (0,16 ms) — **~151× hızlanma**
 - **PostgreSQL N+1 → JOIN (100 takipçi):** 9,87 ms → 1,07 ms — **~9,2× hızlanma**
 - **Couchbase SQL++ ikincil indeks:** Primary Scan (20,45 ms) → `idx_posts_author_created` (3,48 ms) — **~5,9× hızlanma**
+
+## Üretim Deploy (`docker-compose.prod.yml` + Caddy HTTPS)
+
+Sunucuda `.env` dosyası oluşturup tek komutla Caddy reverse proxy + otomatik HTTPS ile yayına alınır (ayrıntılı rehber: [`docs/deploy.md`](docs/deploy.md)):
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
 
 ## Lisans
 
