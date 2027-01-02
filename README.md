@@ -4,7 +4,7 @@
 
 Go ile yazılmış, ölçeklenebilir bir sosyal medya backend'i. Kullanıcılar ve takip ilişkileri **PostgreSQL**'de, gönderiler **Couchbase**'te, cache / feed / kuyruk **Redis**'te tutulur.
 
-> Durum: **Faz 7 — Asenkron kuyruk (Redis Streams), worker ve trend etiketler** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
+> Durum: **Faz 8 — Dokümantasyon (Swagger/Postman), E2E entegrasyon testleri, gözlemlenebilirlik (`slog` + `X-Request-ID`) ve `k6` yük testi** tamamlandı. Yol haritası için [issue'lara](https://github.com/emirrfurkan/nsosyal-core/issues) bakın.
 
 ## Hızlı başlangıç
 
@@ -16,7 +16,10 @@ docker compose up -d --build
 curl http://localhost:8080/health
 ```
 
-`docker compose up` sırasıyla Postgres'i (healthcheck'li) başlatır, migration'ları çalıştırır ve API'yi ayağa kaldırır.
+`docker compose up` sırasıyla Postgres'i (healthcheck'li), migration'ları, Couchbase + init script'ini, Redis'i, API'yi (`:8080`) ve asenkron `worker` servisini ayağa kaldırır.
+
+- **Swagger UI:** `http://localhost:8080/swagger/index.html` (`Authorize` düğmesiyle Bearer JWT destekli)
+- **Postman Koleksiyonu:** [`docs/postman/nsosyal-core.postman_collection.json`](docs/postman/nsosyal-core.postman_collection.json) + [`local.postman_environment.json`](docs/postman/local.postman_environment.json) (login isteği token'ı otomatik kaydeder)
 
 ### Yerel geliştirme
 
@@ -204,9 +207,23 @@ docs/                 kararlar, öğrenme notları
 
 ## Test ve CI
 
-- Auth, middleware, service ve handler için table-driven unit testler (in-memory fake'ler ve enjekte edilebilir saat ile).
-- Repository için gerçek Postgres'e karşı integration test (`TEST_DATABASE_URL` varsa çalışır).
-- GitHub Actions: `go vet`, `golangci-lint`, migration up → down → up, `go test -race` + coverage, Docker build.
+- Auth, middleware (`X-Request-ID`, `slog`, JWT kara liste, sliding-window rate limit), service, queue ve handler için table-driven unit testler (`miniredis` ve in-memory fake'lerle).
+- Gerçek PostgreSQL + Redis üzerinde uçtan uca entegrasyon testi (`auth → follow → post → Redis Streams → worker → feed → trending → logout`) ve gerçek Couchbase integration testi.
+- GitHub Actions CI (`main` için zorunlu): `go vet`, `golangci-lint`, migration `up → down → up`, Postgres + Redis servisleriyle `go test -race -coverprofile=coverage.out ./...` ve Docker build (`/api` + `/worker`).
+
+## Yük Testi (`k6`) ve Performans Özeti
+
+Gerçek 5 konteynerlik yığın üzerinde `k6` (20 VU, 35 sn — ayrıntı: [`docs/loadtest.md`](docs/loadtest.md)):
+
+| Mod | Toplam İstek | Throughput | `avg` | `p(95)` | Hata Oranı |
+|---|---:|---:|---:|---:|---:|
+| **Cache Açık (`CACHE_ENABLED=true`)** | 42.258 | **1.107,2 req/s** | 1,53 ms | **3,24 ms** | **%0,00** |
+| **Cache Kapalı (`CACHE_ENABLED=false`)** | 42.099 | **1.103,8 req/s** | 1,57 ms | **3,80 ms** | **%0,00** |
+
+Veritabanı & indeks ölçümleri ([`docs/performance.md`](docs/performance.md)):
+- **PostgreSQL 1M takip:** `Parallel Seq Scan` (24,34 ms) → `Index Only Scan` (0,16 ms) — **~151× hızlanma**
+- **PostgreSQL N+1 → JOIN (100 takipçi):** 9,87 ms → 1,07 ms — **~9,2× hızlanma**
+- **Couchbase SQL++ ikincil indeks:** Primary Scan (20,45 ms) → `idx_posts_author_created` (3,48 ms) — **~5,9× hızlanma**
 
 ## Lisans
 

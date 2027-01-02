@@ -39,6 +39,7 @@ type Config struct {
 	RateLimitGeneral  int
 	RateLimitLogin    int
 	RateLimitWindow   time.Duration
+	EnablePprof       bool
 }
 
 // Load reads configuration from the environment and applies defaults.
@@ -135,6 +136,14 @@ func Load() (*Config, error) {
 			return nil, errors.New("RATE_LIMIT_WINDOW must be a positive duration like 1m")
 		}
 		cfg.RateLimitWindow = d
+	}
+
+	if v := os.Getenv("ENABLE_PPROF"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, errors.New("ENABLE_PPROF must be true or false")
+		}
+		cfg.EnablePprof = b
 	}
 
 	if cfg.DatabaseURL == "" {

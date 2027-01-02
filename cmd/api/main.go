@@ -113,6 +113,7 @@ func run() error {
 			RateLimitGeneral: cfg.RateLimitGeneral,
 			RateLimitLogin:   cfg.RateLimitLogin,
 			RateLimitWindow:  cfg.RateLimitWindow,
+			EnablePprof:      cfg.EnablePprof,
 		},
 	)
 
