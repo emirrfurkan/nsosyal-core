@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
 
+	"github.com/emirrfurkan/nsosyal-core/internal/middleware"
 	"github.com/emirrfurkan/nsosyal-core/internal/model"
 )
 
@@ -84,8 +85,12 @@ func handleError(c *gin.Context, err error) {
 	case errors.Is(err, model.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", "resource not found")
 	default:
-		slog.ErrorContext(c.Request.Context(), "internal error",
-			"err", err, "method", c.Request.Method, "path", c.FullPath())
+		slog.ErrorContext(c.Request.Context(), "internal_error",
+			"request_id", middleware.RequestIDFromContext(c.Request.Context()),
+			"err", err,
+			"method", c.Request.Method,
+			"path", c.FullPath(),
+		)
 		writeError(c, http.StatusInternalServerError, "internal_error", "an unexpected error occurred")
 	}
 }

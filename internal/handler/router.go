@@ -3,10 +3,12 @@ package handler
 import (
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	swaggerdocs "github.com/emirrfurkan/nsosyal-core/docs/swagger"
 	"github.com/emirrfurkan/nsosyal-core/internal/middleware"
 	"github.com/emirrfurkan/nsosyal-core/internal/model"
 	"github.com/emirrfurkan/nsosyal-core/internal/repository/redisstore"
@@ -21,6 +23,7 @@ type RouterOptions struct {
 	RateLimitGeneral int
 	RateLimitLogin   int
 	RateLimitWindow  time.Duration
+	EnablePprof      bool
 }
 
 // NewRouter wires all routes. Dependencies are injected by the caller.
@@ -39,13 +42,40 @@ func NewRouter(
 	}
 
 	r := gin.New()
-	r.Use(gin.Logger(), gin.CustomRecovery(func(c *gin.Context, rec any) {
-		slog.ErrorContext(c.Request.Context(), "panic recovered", "panic", rec, "path", c.FullPath())
-		writeError(c, http.StatusInternalServerError, "internal_error", "an unexpected error occurred")
-	}))
+	r.Use(
+		middleware.RequestID(),
+		middleware.StructuredLogger(),
+		gin.CustomRecovery(func(c *gin.Context, rec any) {
+			slog.ErrorContext(c.Request.Context(), "panic_recovered",
+				"request_id", middleware.RequestIDFromContext(c.Request.Context()),
+				"panic", rec,
+				"path", c.FullPath(),
+			)
+			writeError(c, http.StatusInternalServerError, "internal_error", "an unexpected error occurred")
+		}),
+	)
 
 	r.GET("/health", health.Health)
 	r.GET("/ready", health.Ready)
+
+	// OpenAPI / Swagger UI (with Bearer Authorize button)
+	r.GET("/swagger/index.html", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(swaggerdocs.IndexHTML))
+	})
+	r.GET("/swagger/openapi.yaml", func(c *gin.Context) {
+		c.Data(http.StatusOK, "application/yaml; charset=utf-8", swaggerdocs.OpenAPISpec)
+	})
+
+	// Optional runtime profiling (disabled by default; enable via ENABLE_PPROF=true)
+	if opt.EnablePprof {
+		dbg := r.Group("/debug/pprof")
+		dbg.GET("/", gin.WrapF(pprof.Index))
+		dbg.GET("/cmdline", gin.WrapF(pprof.Cmdline))
+		dbg.GET("/profile", gin.WrapF(pprof.Profile))
+		dbg.GET("/symbol", gin.WrapF(pprof.Symbol))
+		dbg.GET("/trace", gin.WrapF(pprof.Trace))
+		dbg.GET("/:name", gin.WrapF(pprof.Index))
+	}
 
 	v1 := r.Group("/api/v1")
 

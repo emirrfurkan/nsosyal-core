@@ -34,8 +34,15 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U nsosyal -d nsosyal"
           --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       TEST_DATABASE_URL: postgres://nsosyal:nsosyal@localhost:5432/nsosyal?sslmode=disable
+      TEST_REDIS_ADDR: localhost:6379
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -49,7 +56,7 @@ jobs:
           $M down -all
           $M up
 
-      - name: Test (race + coverage)
+      - name: Test (unit + Postgres/Redis integration + race + coverage)
         run: go test -race -coverprofile=coverage.out ./...
 
       - name: Coverage summary
@@ -59,5 +66,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Build image
+      - name: Build image (api + worker)
         run: docker build -t nsosyal-core:ci .

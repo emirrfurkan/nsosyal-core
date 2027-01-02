@@ -2,7 +2,8 @@
 .github
 .env
 *.md
-docs
+docs/*
+!docs/swagger
 loadtest
 bin
 coverage.*
